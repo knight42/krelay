@@ -38,9 +38,10 @@ type Flags struct {
 	patchFile string
 }
 
-func NewFlags() *Flags {
+func NewFlags(serverImage string) *Flags {
 	return &Flags{
-		cf: genericclioptions.NewConfigFlags(true),
+		cf:          genericclioptions.NewConfigFlags(true),
+		serverImage: serverImage,
 	}
 }
 
@@ -52,7 +53,7 @@ func (f *Flags) AddFlags(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&f.patch, "patch", "p", "", "The merge patch to be applied to the krelay-server pod.")
 	flags.StringVar(&f.patchFile, "patch-file", "", "A file containing a merge patch to be applied to the krelay-server pod.")
-	flags.StringVar(&f.serverImage, "server.image", "ghcr.io/knight42/krelay-server:v0.0.5", "The krelay-server image to use.")
+	flags.StringVar(&f.serverImage, "server.image", f.serverImage, "The krelay-server image to use.")
 }
 
 func (f *Flags) GetNamespace() (string, bool, error) {

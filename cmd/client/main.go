@@ -167,7 +167,7 @@ func (o *Options) Run(ctx context.Context, args []string) error {
 }
 
 func main() {
-	kf := kube.NewFlags()
+	kf := kube.NewFlags(defaultServerImage())
 	o := Options{
 		kf: kf,
 	}
