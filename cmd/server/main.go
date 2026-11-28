@@ -11,9 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/knight42/krelay/pkg/constants"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 type options struct {
@@ -77,7 +76,7 @@ func (t *idleTracker) monitor(ctx context.Context, lis net.Listener) {
 }
 
 func (o *options) run(ctx context.Context) error {
-	tcpListener, err := net.Listen(constants.ProtocolTCP, fmt.Sprintf("0.0.0.0:%d", constants.ServerPort))
+	tcpListener, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", protocol.ServerPort))
 	if err != nil {
 		return err
 	}
@@ -113,89 +112,88 @@ func (o *options) run(ctx context.Context) error {
 	}
 }
 
-func writeACK(c net.Conn, ack xnet.Acknowledgement) error {
+func writeACK(c net.Conn, ack protocol.Acknowledgement) error {
 	data := ack.Marshal()
 	_, err := c.Write(data)
 	return err
 }
 
-func ackCodeFromErr(err error) xnet.AckCode {
+func ackCodeFromErr(err error) protocol.AckCode {
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		if dnsErr.IsNotFound {
-			return xnet.AckCodeNoSuchHost
+			return protocol.AckCodeNoSuchHost
 		}
 		if dnsErr.IsTimeout {
-			return xnet.AckCodeResolveTimeout
+			return protocol.AckCodeResolveTimeout
 		}
 	}
 
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Timeout() {
-		return xnet.AckCodeConnectTimeout
+		return protocol.AckCodeConnectTimeout
 	}
 
-	return xnet.AckCodeUnknownError
+	return protocol.AckCodeUnknownError
 }
 
 func handleConn(ctx context.Context, c *net.TCPConn, dialer *net.Dialer) {
 	defer c.Close()
 
-	hdr := xnet.Header{}
+	hdr := protocol.Header{}
 	err := hdr.FromReader(c)
 	if err != nil {
 		slog.Error("Fail to read header", slogutil.Error(err))
 		return
 	}
 
-	dstAddr := xnet.JoinHostPort(hdr.Addr.String(), hdr.Port)
-	l := slog.With(slog.String(constants.LogFieldRequestID, hdr.RequestID))
+	dstAddr := protocol.AddrPortFrom(hdr.Addr, hdr.Port).String()
+	l := slog.With(slog.String(slogutil.KeyRequestID, hdr.RequestID))
 	switch hdr.Protocol {
-	case xnet.ProtocolTCP:
-		upstreamConn, err := dialer.DialContext(ctx, constants.ProtocolTCP, dstAddr)
+	case protocol.TCP:
+		upstreamConn, err := dialer.DialContext(ctx, "tcp", dstAddr)
 		if err != nil {
-			l.Error("Fail to create tcp connection", slog.String(constants.LogFieldDestAddr, dstAddr), slogutil.Error(err))
-			_ = writeACK(c, xnet.Acknowledgement{
+			l.Error("Fail to create tcp connection", slog.String(slogutil.KeyDestAddr, dstAddr), slogutil.Error(err))
+			_ = writeACK(c, protocol.Acknowledgement{
 				Code: ackCodeFromErr(err),
 			})
 			return
 		}
-		err = writeACK(c, xnet.Acknowledgement{
-			Code: xnet.AckCodeOK,
+		err = writeACK(c, protocol.Acknowledgement{
+			Code: protocol.AckCodeOK,
 		})
 		if err != nil {
 			l.Error("Fail to write ack", slogutil.Error(err))
 			return
 		}
-		l.Info("Start proxy tcp request", slog.String(constants.LogFieldDestAddr, dstAddr))
-		xnet.ProxyTCP(hdr.RequestID, c, upstreamConn.(*net.TCPConn))
+		l.Info("Start proxy tcp request", slog.String(slogutil.KeyDestAddr, dstAddr))
+		proxyTCP(hdr.RequestID, c, upstreamConn.(*net.TCPConn))
 
-	case xnet.ProtocolUDP:
-		upstreamConn, err := dialer.DialContext(ctx, constants.ProtocolUDP, dstAddr)
+	case protocol.UDP:
+		upstreamConn, err := dialer.DialContext(ctx, "udp", dstAddr)
 		if err != nil {
-			l.Error("Fail to create udp connection", slog.String(constants.LogFieldDestAddr, dstAddr), slogutil.Error(err))
-			_ = writeACK(c, xnet.Acknowledgement{
+			l.Error("Fail to create udp connection", slog.String(slogutil.KeyDestAddr, dstAddr), slogutil.Error(err))
+			_ = writeACK(c, protocol.Acknowledgement{
 				Code: ackCodeFromErr(err),
 			})
 			return
 		}
-		err = writeACK(c, xnet.Acknowledgement{
-			Code: xnet.AckCodeOK,
+		err = writeACK(c, protocol.Acknowledgement{
+			Code: protocol.AckCodeOK,
 		})
 		if err != nil {
 			l.Error("Fail to write ack", slogutil.Error(err))
 			return
 		}
-		l.Info("Start proxy udp request", slog.String(constants.LogFieldDestAddr, dstAddr))
-		udpConn := &xnet.UDPConn{UDPConn: upstreamConn.(*net.UDPConn)}
-		xnet.ProxyUDP(hdr.RequestID, c, udpConn)
+		l.Info("Start proxy udp request", slog.String(slogutil.KeyDestAddr, dstAddr))
+		proxyUDP(hdr.RequestID, c, upstreamConn)
 
-	case xnet.ProtocolKeepalive:
+	case protocol.Keepalive:
 		l.Debug("Heartbeat received")
 
 	default:
-		l.Error("Unknown protocol", slog.String(constants.LogFieldDestAddr, dstAddr), slog.Any(constants.LogFieldProtocol, hdr.Protocol))
-		err = writeACK(c, xnet.Acknowledgement{
-			Code: xnet.AckCodeUnknownProtocol,
+		l.Error("Unknown protocol", slog.String(slogutil.KeyDestAddr, dstAddr), slog.Any(slogutil.KeyProtocol, hdr.Protocol))
+		err = writeACK(c, protocol.Acknowledgement{
+			Code: protocol.AckCodeUnknownProtocol,
 		})
 		if err != nil {
 			l.Error("Fail to write ack", slogutil.Error(err))
@@ -207,7 +205,7 @@ func handleConn(ctx context.Context, c *net.TCPConn, dialer *net.Dialer) {
 func main() {
 	o := options{}
 	c := cobra.Command{
-		Use: constants.ServerName,
+		Use: "krelay-server",
 		RunE: func(_ *cobra.Command, _ []string) (err error) {
 			return o.run(context.TODO())
 		},

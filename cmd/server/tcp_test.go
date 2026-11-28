@@ -11,14 +11,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/knight42/krelay/pkg/testutils/tcp"
-	"github.com/knight42/krelay/pkg/xio"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
 )
 
 func TestHandleTCPConn(t *testing.T) {
 	const msg = "Hello, World!"
-	ts, tsURL, tsPort := tcp.NewTLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+	ts, tsURL, tsPort := newTLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(msg))
 	})
 	defer ts.Close()
@@ -27,7 +25,7 @@ func TestHandleTCPConn(t *testing.T) {
 
 	ctx := context.Background()
 
-	l := tcp.NewTCPServer(t, func(c net.Conn) {
+	l := newTCPServer(t, func(c net.Conn) {
 		handleConn(ctx, c.(*net.TCPConn), &dialer)
 	})
 	defer l.Close()
@@ -39,22 +37,22 @@ func TestHandleTCPConn(t *testing.T) {
 		if err != nil {
 			return nil, fmt.Errorf("dial: %w", err)
 		}
-		hdr := xnet.Header{
-			RequestID: xnet.NewRequestID(),
-			Protocol:  xnet.ProtocolTCP,
+		hdr := protocol.Header{
+			RequestID: protocol.NewRequestID(),
+			Protocol:  protocol.TCP,
 			Port:      tsPort,
-			Addr:      xnet.AddrFromHost(tsURL.Hostname()),
+			Addr:      protocol.AddrFromHost(tsURL.Hostname()),
 		}
-		_, err = xio.WriteFull(c, hdr.Marshal())
+		_, err = c.Write(hdr.Marshal())
 		if err != nil {
 			return nil, fmt.Errorf("write header: %w", err)
 		}
-		var ack xnet.Acknowledgement
+		var ack protocol.Acknowledgement
 		err = ack.FromReader(c)
 		if err != nil {
 			return nil, fmt.Errorf("read ack: %w", err)
 		}
-		if ack.Code != xnet.AckCodeOK {
+		if ack.Code != protocol.AckCodeOK {
 			return nil, fmt.Errorf("ack: %s", ack.Code.Error())
 		}
 		return c, nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"net"
@@ -9,11 +10,10 @@ import (
 
 	"k8s.io/streaming/pkg/httpstream"
 
-	"github.com/knight42/krelay/pkg/constants"
 	"github.com/knight42/krelay/pkg/ports"
+	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 // udpSessionQueueLen bounds the datagrams queued for one UDP session. It mainly
@@ -37,14 +37,14 @@ type portForwarder struct {
 func (p *portForwarder) listen() error {
 	bindAddr := net.JoinHostPort(p.listenAddr, strconv.Itoa(int(p.ports.LocalPort)))
 	switch p.ports.Protocol {
-	case constants.ProtocolTCP:
-		l, err := net.Listen(constants.ProtocolTCP, bindAddr)
+	case ports.ProtocolTCP:
+		l, err := net.Listen(ports.ProtocolTCP, bindAddr)
 		if err != nil {
 			return err
 		}
 		p.tcpListener = l
-	case constants.ProtocolUDP:
-		pc, err := net.ListenPacket(constants.ProtocolUDP, bindAddr)
+	case ports.ProtocolUDP:
+		pc, err := net.ListenPacket(ports.ProtocolUDP, bindAddr)
 		if err != nil {
 			return err
 		}
@@ -63,11 +63,11 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 
 		localAddr := lis.Addr().String()
 		l := slog.With(
-			slog.String(constants.LogFieldProtocol, p.ports.Protocol),
-			slog.String(constants.LogFieldLocalAddr, localAddr),
+			slog.String(slogutil.KeyProtocol, p.ports.Protocol),
+			slog.String(slogutil.KeyLocalAddr, localAddr),
 		)
 		l.Info("Forwarding",
-			slogutil.Uint16(constants.LogFieldRemotePort, p.ports.RemotePort),
+			slogutil.Uint16(slogutil.KeyRemotePort, p.ports.RemotePort),
 		)
 
 		for {
@@ -89,21 +89,21 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 				l.Error("Fail to get remote address", slogutil.Error(err))
 				continue
 			}
-			go handleTCPConn(c, streamConn, xnet.AddrPortFrom(remoteAddr, p.ports.RemotePort))
+			go handleTCPConn(c, streamConn, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
 		}
 
 	case p.udpListener != nil:
 		pc := p.udpListener
 		defer pc.Close()
 
-		udpConn := &xnet.UDPConn{UDPConn: pc.(*net.UDPConn)}
+		udpConn := pc.(*net.UDPConn)
 		localAddr := pc.LocalAddr().String()
 		l := slog.With(
-			slog.String(constants.LogFieldProtocol, p.ports.Protocol),
-			slog.String(constants.LogFieldLocalAddr, localAddr),
+			slog.String(slogutil.KeyProtocol, p.ports.Protocol),
+			slog.String(slogutil.KeyLocalAddr, localAddr),
 		)
 		l.Info("Forwarding",
-			slogutil.Uint16(constants.LogFieldRemotePort, p.ports.RemotePort),
+			slogutil.Uint16(slogutil.KeyRemotePort, p.ports.RemotePort),
 		)
 		track := newConnTrack()
 		var lastDropWarning time.Time
@@ -111,7 +111,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 		// https://stackoverflow.com/questions/19658052/strange-behaviour-of-golang-udp-server
 		_ = udpConn.SetReadBuffer(1048576) // 1 MiB
 
-		buf := make([]byte, constants.UDPBufferSize)
+		buf := make([]byte, protocol.MaxUDPFrameLen)
 		for {
 			select {
 			case <-streamConn.CloseChan():
@@ -119,15 +119,14 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 			default:
 			}
 
-			n, cliAddr, err := udpConn.ReadFrom(buf)
+			n, cliAddr, err := udpConn.ReadFrom(buf[protocol.UDPFrameHeaderLen:])
 			if err != nil {
 				l.Error("Fail to read udp packet",
 					slogutil.Error(err),
 				)
 				return
 			}
-			data := make([]byte, n)
-			copy(data, buf[:n])
+			data := bytes.Clone(protocol.UDPFrame(buf, n))
 
 			key := cliAddr.String()
 
@@ -148,7 +147,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 						slog.String("key", key),
 					)
 				}
-				go handleUDPConn(udpConn, cliAddr, dataCh, untrack, streamConn, xnet.AddrPortFrom(remoteAddr, p.ports.RemotePort))
+				go handleUDPConn(udpConn, cliAddr, dataCh, untrack, streamConn, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
 			}
 			// This loop serves every client of the port, so it never waits on one
 			// session: a datagram for a session that is still connecting, has

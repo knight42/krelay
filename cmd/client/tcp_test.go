@@ -13,7 +13,7 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/streaming/pkg/httpstream/spdy"
 
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
 )
 
 // fakePortForward plays the far end of the port-forward connection: the
@@ -40,11 +40,11 @@ func (p *fakePortForward) newStream(stream httpstream.Stream, replySent <-chan s
 func (p *fakePortForward) serveData(stream httpstream.Stream) {
 	defer stream.Close()
 
-	var hdr xnet.Header
+	var hdr protocol.Header
 	if err := hdr.FromReader(stream); err != nil {
 		return
 	}
-	ack := xnet.Acknowledgement{Code: xnet.AckCodeOK}
+	ack := protocol.Acknowledgement{Code: protocol.AckCodeOK}
 	if _, err := stream.Write(ack.Marshal()); err != nil {
 		return
 	}
@@ -80,7 +80,7 @@ func TestHandleTCPConn_CancelledDownloadDoesNotStallLaterConnections(t *testing.
 		require.NoError(t, err)
 		defer serverConn.Close()
 
-		dst := xnet.AddrPortFrom(xnet.AddrFromHost("backend"), 80)
+		dst := protocol.AddrPortFrom(protocol.AddrFromHost("backend"), 80)
 
 		app, local := net.Pipe()
 		go handleTCPConn(local, serverConn, dst)

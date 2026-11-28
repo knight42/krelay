@@ -8,8 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-
-	"github.com/knight42/krelay/pkg/constants"
 )
 
 func TestGetPortsFromPodSpec(t *testing.T) {
@@ -67,20 +65,20 @@ func TestGetPortsFromPodSpec(t *testing.T) {
 				Names: map[string]portWithProtocol{
 					"tcp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolTCP,
+						Protocol: ProtocolTCP,
 					},
 					"udp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolUDP,
+						Protocol: ProtocolUDP,
 					},
 					"test": {
 						Port:     80,
-						Protocol: constants.ProtocolTCP,
+						Protocol: ProtocolTCP,
 					},
 				},
 				Protocols: map[uint16][]string{
-					53: {constants.ProtocolTCP, constants.ProtocolUDP},
-					80: {constants.ProtocolTCP},
+					53: {ProtocolTCP, ProtocolUDP},
+					80: {ProtocolTCP},
 				},
 			},
 		},
@@ -120,15 +118,15 @@ func TestGetPortsFromObject(t *testing.T) {
 				Names: map[string]portWithProtocol{
 					"tcp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolTCP,
+						Protocol: ProtocolTCP,
 					},
 					"udp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolUDP,
+						Protocol: ProtocolUDP,
 					},
 				},
 				Protocols: map[uint16][]string{
-					53: {constants.ProtocolTCP, constants.ProtocolUDP},
+					53: {ProtocolTCP, ProtocolUDP},
 				},
 			},
 		},
@@ -170,20 +168,20 @@ func TestGetPortsFromObject(t *testing.T) {
 				Names: map[string]portWithProtocol{
 					"tcp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolTCP,
+						Protocol: ProtocolTCP,
 					},
 					"udp-dns": {
 						Port:     53,
-						Protocol: constants.ProtocolUDP,
+						Protocol: ProtocolUDP,
 					},
 					"test": {
 						Port:     8080,
-						Protocol: constants.ProtocolTCP,
+						Protocol: ProtocolTCP,
 					},
 				},
 				Protocols: map[uint16][]string{
-					53:   {constants.ProtocolTCP, constants.ProtocolUDP},
-					8080: {constants.ProtocolTCP},
+					53:   {ProtocolTCP, ProtocolUDP},
+					8080: {ProtocolTCP},
 				},
 			},
 		},
@@ -211,17 +209,17 @@ func TestParsePorts(t *testing.T) {
 				{
 					LocalPort:  5353,
 					RemotePort: 5353,
-					Protocol:   constants.ProtocolUDP,
+					Protocol:   ProtocolUDP,
 				},
 				{
 					LocalPort:  0,
 					RemotePort: 8080,
-					Protocol:   constants.ProtocolTCP,
+					Protocol:   ProtocolTCP,
 				},
 				{
 					LocalPort:  8443,
 					RemotePort: 443,
-					Protocol:   constants.ProtocolTCP,
+					Protocol:   ProtocolTCP,
 				},
 			},
 		},
@@ -247,17 +245,17 @@ func TestParsePorts(t *testing.T) {
 				{
 					LocalPort:  53,
 					RemotePort: 53,
-					Protocol:   constants.ProtocolUDP,
+					Protocol:   ProtocolUDP,
 				},
 				{
 					LocalPort:  0,
 					RemotePort: 53,
-					Protocol:   constants.ProtocolTCP,
+					Protocol:   ProtocolTCP,
 				},
 				{
 					LocalPort:  5353,
 					RemotePort: 53,
-					Protocol:   constants.ProtocolUDP,
+					Protocol:   ProtocolUDP,
 				},
 			},
 		},
@@ -291,12 +289,12 @@ func TestParsePorts(t *testing.T) {
 				{
 					LocalPort:  5353,
 					RemotePort: 53,
-					Protocol:   constants.ProtocolUDP,
+					Protocol:   ProtocolUDP,
 				},
 				{
 					LocalPort:  8080,
 					RemotePort: 8080,
-					Protocol:   constants.ProtocolTCP,
+					Protocol:   ProtocolTCP,
 				},
 			},
 		},
@@ -325,7 +323,7 @@ func TestParsePorts(t *testing.T) {
 				{
 					LocalPort:  5353,
 					RemotePort: 5353,
-					Protocol:   constants.ProtocolTCP,
+					Protocol:   ProtocolTCP,
 				},
 			},
 		},

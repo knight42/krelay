@@ -1,4 +1,4 @@
-package tcp
+package main
 
 import (
 	"net"
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func NewTLSServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *url.URL, uint16) {
+func newTLSServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *url.URL, uint16) {
 	server := httptest.NewTLSServer(handler)
 	u, _ := url.Parse(server.URL)
 	port, err := strconv.ParseUint(u.Port(), 10, 16)
@@ -19,7 +19,7 @@ func NewTLSServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *ur
 	return server, u, uint16(port)
 }
 
-func NewTCPServer(t *testing.T, handler func(conn net.Conn)) net.Listener {
+func newTCPServer(t *testing.T, handler func(conn net.Conn)) net.Listener {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-package xnet
+package protocol
 
 import (
 	"encoding/binary"

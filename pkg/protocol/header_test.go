@@ -1,4 +1,4 @@
-package xnet
+package protocol
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ var headerCases = map[string]struct {
 		hdr: Header{
 			Version:   1,
 			RequestID: fakeRequestID,
-			Protocol:  ProtocolTCP,
+			Protocol:  TCP,
 			Port:      80,
 			Addr:      AddrFromHost("a.com"),
 		},
@@ -36,7 +36,7 @@ var headerCases = map[string]struct {
 		hdr: Header{
 			Version:   0,
 			RequestID: fakeRequestID,
-			Protocol:  ProtocolUDP,
+			Protocol:  UDP,
 			Port:      53,
 			Addr:      AddrFromBytes(AddrTypeIP, net.IPv4(192, 168, 1, 1).To4()),
 		},
@@ -54,7 +54,7 @@ var headerCases = map[string]struct {
 		hdr: Header{
 			Version:   0,
 			RequestID: fakeRequestID,
-			Protocol:  ProtocolTCP,
+			Protocol:  TCP,
 			Port:      8080,
 			Addr:      AddrFromBytes(AddrTypeIP, net.IPv6loopback),
 		},

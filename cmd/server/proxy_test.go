@@ -1,4 +1,4 @@
-package xnet
+package main
 
 import (
 	"context"
@@ -9,28 +9,25 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/knight42/krelay/pkg/constants"
-	"github.com/knight42/krelay/pkg/testutils/tcp"
 )
 
 func TestProxyHTTPS(t *testing.T) {
 	const msg = "Hello, World!"
-	ts, tsURL, _ := tcp.NewTLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
+	ts, tsURL, _ := newTLSServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(msg))
 	})
 	defer ts.Close()
 
 	dialer := net.Dialer{Timeout: time.Second * 10}
 
-	l := tcp.NewTCPServer(t, func(c net.Conn) {
-		upConn, err := dialer.DialContext(context.Background(), constants.ProtocolTCP, tsURL.Host)
+	l := newTCPServer(t, func(c net.Conn) {
+		upConn, err := dialer.DialContext(context.Background(), "tcp", tsURL.Host)
 		if err != nil {
 			t.Errorf("dial upstream: %v", err)
 			return
 		}
 
-		ProxyTCP("req-id", c.(*net.TCPConn), upConn.(*net.TCPConn))
+		proxyTCP("req-id", c.(*net.TCPConn), upConn.(*net.TCPConn))
 	})
 	defer l.Close()
 

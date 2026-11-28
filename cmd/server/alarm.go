@@ -1,18 +1,18 @@
-package alarm
+package main
 
 import (
 	"time"
 )
 
-type Alarm struct {
+type alarm struct {
 	d time.Duration
 
 	reset chan struct{}
 	done  chan struct{}
 }
 
-func New(d time.Duration) Alarm {
-	return Alarm{
+func newAlarm(d time.Duration) alarm {
+	return alarm{
 		d: d,
 
 		reset: make(chan struct{}),
@@ -20,7 +20,7 @@ func New(d time.Duration) Alarm {
 	}
 }
 
-func (a *Alarm) Start() {
+func (a *alarm) Start() {
 	go func() {
 		t := time.NewTimer(a.d)
 		for {
@@ -36,14 +36,14 @@ func (a *Alarm) Start() {
 	}()
 }
 
-func (a *Alarm) Reset() {
+func (a *alarm) Reset() {
 	select {
 	case a.reset <- struct{}{}:
 	case <-a.done:
 	}
 }
 
-func (a *Alarm) Done() bool {
+func (a *alarm) Done() bool {
 	select {
 	case <-a.done:
 		return true

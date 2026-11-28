@@ -31,10 +31,6 @@ linters:
       - std-error-handling
     rules:
       - linters:
-          - revive
-        path: pkg/slog/
-        text: "var-naming"
-      - linters:
           - errcheck
           - goconst
         path: _test.go
