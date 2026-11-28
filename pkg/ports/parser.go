@@ -4,37 +4,26 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
-type Parser struct {
-	args []string
-	obj  runtime.Object
+// Declared lists the ports a target declares.
+type Declared struct {
+	Names     map[string]NamedPort
+	Protocols map[uint16][]string
 }
 
-func (p Parser) WithObject(obj runtime.Object) Parser {
-	p.obj = obj
-	return p
+// NamedPort is a port a target declares under a name.
+type NamedPort struct {
+	Port     uint16
+	Protocol string
 }
 
-func (p *Parser) Parse() ([]PortPair, error) {
-	var (
-		allPorts portsInObject
-		err      error
-	)
-
-	if p.obj != nil {
-		allPorts, err = getPortsFromObject(p.obj)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	ret := make([]PortPair, 0, len(p.args))
-	for _, arg := range p.args {
+// Parse parses port arguments such as "8080:http@tcp". A remote port may be
+// a name, and a missing protocol is inferred, from the ports in declared, which
+// is nil for a target that declares none.
+func Parse(args []string, declared *Declared) ([]PortPair, error) {
+	ret := make([]PortPair, 0, len(args))
+	for _, arg := range args {
 		var (
 			proto    string
 			portPair PortPair
@@ -74,11 +63,11 @@ func (p *Parser) Parse() ([]PortPair, error) {
 		// determine the remote port and protocol
 		remotePort, err := parsePort(remoteStr)
 		if err != nil {
-			if p.obj == nil {
+			if declared == nil {
 				return nil, err
 			}
 			// assume it's a name of port
-			port, ok := allPorts.Names[remoteStr]
+			port, ok := declared.Names[remoteStr]
 			if !ok {
 				return nil, fmt.Errorf("port name not found: %q", remoteStr)
 			}
@@ -88,8 +77,8 @@ func (p *Parser) Parse() ([]PortPair, error) {
 			}
 		} else {
 			portPair.RemotePort = remotePort
-			if !enforceProtocol && p.obj != nil {
-				if protos, ok := allPorts.Protocols[remotePort]; ok {
+			if !enforceProtocol && declared != nil {
+				if protos, ok := declared.Protocols[remotePort]; ok {
 					if len(protos) > 1 {
 						return nil, fmt.Errorf("ambiguous protocol of port: %d: %v", remotePort, protos)
 					}
@@ -117,76 +106,10 @@ func (p *Parser) Parse() ([]PortPair, error) {
 	return ret, nil
 }
 
-// NewParser creates a new parser that parse ports in args.
-func NewParser(args []string) Parser {
-	return Parser{args: args}
-}
-
 func parsePort(s string) (uint16, error) {
 	port, err := strconv.ParseUint(s, 10, 16)
 	if err != nil {
 		return 0, fmt.Errorf("invalid port: %q", s)
 	}
 	return uint16(port), nil
-}
-
-type portsInObject struct {
-	Names     map[string]portWithProtocol
-	Protocols map[uint16][]string
-}
-
-type portWithProtocol struct {
-	Port     uint16
-	Protocol string
-}
-
-func getPortsFromObject(obj runtime.Object) (portsInObject, error) {
-	switch actual := obj.(type) {
-	case *corev1.Service:
-		ret := portsInObject{
-			Names:     map[string]portWithProtocol{},
-			Protocols: map[uint16][]string{},
-		}
-		for _, port := range actual.Spec.Ports {
-			po := uint16(port.Port)
-			proto := strings.ToLower(string(port.Protocol))
-			ret.Names[port.Name] = portWithProtocol{
-				Port:     po,
-				Protocol: proto,
-			}
-			ret.Protocols[po] = append(ret.Protocols[po], proto)
-		}
-		return ret, nil
-	case *corev1.Pod:
-		return getPortsFromPodSpec(&actual.Spec), nil
-	case *appsv1.Deployment:
-		return getPortsFromPodSpec(&actual.Spec.Template.Spec), nil
-	case *appsv1.StatefulSet:
-		return getPortsFromPodSpec(&actual.Spec.Template.Spec), nil
-	case *appsv1.ReplicaSet:
-		return getPortsFromPodSpec(&actual.Spec.Template.Spec), nil
-	case *appsv1.DaemonSet:
-		return getPortsFromPodSpec(&actual.Spec.Template.Spec), nil
-	default:
-		return portsInObject{}, fmt.Errorf("unknown object: %T", obj)
-	}
-}
-
-func getPortsFromPodSpec(podSpec *corev1.PodSpec) portsInObject {
-	ret := portsInObject{
-		Names:     map[string]portWithProtocol{},
-		Protocols: map[uint16][]string{},
-	}
-	for _, ct := range podSpec.Containers {
-		for _, ctPort := range ct.Ports {
-			po := uint16(ctPort.ContainerPort)
-			proto := strings.ToLower(string(ctPort.Protocol))
-			ret.Names[ctPort.Name] = portWithProtocol{
-				Port:     po,
-				Protocol: proto,
-			}
-			ret.Protocols[po] = append(ret.Protocols[po], proto)
-		}
-	}
-	return ret
 }

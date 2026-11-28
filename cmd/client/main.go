@@ -10,18 +10,15 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/klog/v2"
 
 	"github.com/knight42/krelay/pkg/kube"
 	"github.com/knight42/krelay/pkg/ports"
-	"github.com/knight42/krelay/pkg/protocol"
-	"github.com/knight42/krelay/pkg/remoteaddr"
+	"github.com/knight42/krelay/pkg/resolve"
 	"github.com/knight42/krelay/pkg/slogutil"
 	"github.com/knight42/krelay/pkg/tunnel"
 )
@@ -89,38 +86,11 @@ func (o *Options) Run(ctx context.Context, args []string) error {
 	var portForwarders []*portForwarder
 
 	for _, targetSpec := range targets {
-		var addrGetter remoteaddr.Getter
-		parser := ports.NewParser(targetSpec.ports)
-		resParts := strings.Split(targetSpec.resource, "/")
-		switch resParts[0] {
-		case "ip":
-			remoteAddr, err := protocol.AddrFromIP(resParts[1])
-			if err != nil {
-				return err
-			}
-			addrGetter = remoteaddr.NewStaticAddr(remoteAddr)
-
-		case "host":
-			addrGetter = remoteaddr.NewStaticAddr(protocol.AddrFromHost(resParts[1]))
-
-		default:
-			obj, err := o.kf.ToResourceBuilder().
-				WithScheme(scheme.Scheme, scheme.Scheme.PrioritizedVersionsAllGroups()...).
-				NamespaceParam(targetSpec.namespace).DefaultNamespace().
-				ResourceNames("pods", targetSpec.resource).
-				Do().Object()
-			if err != nil {
-				return err
-			}
-
-			addrGetter, err = addrGetterForObject(obj, cs, targetSpec.namespace)
-			if err != nil {
-				return err
-			}
-			parser = parser.WithObject(obj)
+		addrGetter, declared, err := resolve.Target(o.kf, cs, targetSpec.namespace, targetSpec.resource)
+		if err != nil {
+			return err
 		}
-
-		forwardPorts, err := parser.Parse()
+		forwardPorts, err := ports.Parse(targetSpec.ports, declared)
 		if err != nil {
 			return err
 		}
