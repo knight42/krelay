@@ -12,7 +12,7 @@ Subcommand `kubectl relay proxy` (`cmd/client/command_proxy.go`) runs a local SO
 
 ## Server (`cmd/server`)
 
-Image: `ghcr.io/knight42/krelay-server` (distroless, nonroot). Listens on `constants.ServerPort` (9527), reads an `xnet.Header`, dials the real destination (TCP or UDP), writes an `xnet.Acknowledgement`, then shovels bytes via `xnet.ProxyTCP` / `xnet.ProxyUDP`.
+Image: `ghcr.io/knight42/krelay-server` (distroless, nonroot), pushed by each release under the release tag, which the client uses by default. Listens on `constants.ServerPort` (9527), reads an `xnet.Header`, dials the real destination (TCP or UDP), writes an `xnet.Acknowledgement`, then shovels bytes via `xnet.ProxyTCP` / `xnet.ProxyUDP`.
 
 ### Idle timeout
 
