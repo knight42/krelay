@@ -85,6 +85,11 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 	case <-localError:
 	}
 
+	// Release the stream before waiting on errorChan. A stream that is open but
+	// no longer read parks the spdystream frame worker its id maps to on the next
+	// inbound DATA frame, stalling every other stream on that worker.
+	_ = dataStream.Reset()
+
 	// always expect something on errorChan (it may be nil)
 	err = <-errorChan
 	if err != nil {
