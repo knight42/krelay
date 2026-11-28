@@ -147,12 +147,16 @@ func createStream(c httpstream.Connection, reqID string) (dataStream httpstream.
 	headers.Set(corev1.StreamType, corev1.StreamTypeData)
 	dataStream, err = c.CreateStream(headers)
 	if err != nil {
+		c.RemoveStreams(errStream)
 		return nil, nil, fmt.Errorf("create data stream: %w", err)
 	}
 
 	errCh = make(chan error)
 	go func() {
 		message, err := io.ReadAll(errStream)
+		// The connection tracks every stream it creates until it is removed.
+		// The pair is done once its error stream ends.
+		c.RemoveStreams(errStream, dataStream)
 		errMsg := string(message)
 		switch {
 		case err != nil:
