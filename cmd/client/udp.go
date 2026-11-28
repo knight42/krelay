@@ -12,13 +12,11 @@ import (
 	"github.com/knight42/krelay/pkg/xnet"
 )
 
-func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, finish chan<- string, serverConn httpstream.Connection, dstAddrPort xnet.AddrPort) {
+func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, untrack func(), serverConn httpstream.Connection, dstAddrPort xnet.AddrPort) {
 	requestID := xnet.NewRequestID()
 	l := slog.With(slog.String(constants.LogFieldRequestID, requestID))
 	defer l.Debug("handleUDPConn exit")
-	defer func() {
-		finish <- cliAddr.String()
-	}()
+	defer untrack()
 	l.Info("Handling udp connection",
 		slog.String(constants.LogFieldDestAddr, dstAddrPort.String()),
 		slog.String(constants.LogFieldLocalAddr, clientConn.LocalAddr().String()),
@@ -69,8 +67,7 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 			case <-upClosed:
 				return
 			}
-			_, err = xio.WriteFull(dataStream, data)
-			if err != nil {
+			if _, err := xio.WriteFull(dataStream, data); err != nil {
 				return
 			}
 		}

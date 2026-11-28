@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"time"
 
 	"k8s.io/streaming/pkg/httpstream"
 
@@ -14,6 +15,15 @@ import (
 	slogutil "github.com/knight42/krelay/pkg/slog"
 	"github.com/knight42/krelay/pkg/xnet"
 )
+
+// udpSessionQueueLen bounds the datagrams queued for one UDP session. It mainly
+// absorbs what the client sends while the session's streams are set up, about
+// three round trips to the server pod.
+const udpSessionQueueLen = 128
+
+// udpDropWarningInterval is the minimum gap between warnings about dropped UDP
+// packets.
+const udpDropWarningInterval = 10 * time.Second
 
 type portForwarder struct {
 	addrGetter remoteaddr.Getter
@@ -96,16 +106,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 			slogutil.Uint16(constants.LogFieldRemotePort, p.ports.RemotePort),
 		)
 		track := newConnTrack()
-		finish := make(chan string)
-
-		go func() {
-			for key := range finish {
-				track.Delete(key)
-				l.Debug("Remove udp conn from conntrack table",
-					slog.String("key", key),
-				)
-			}
-		}()
+		var lastDropWarning time.Time
 
 		// https://stackoverflow.com/questions/19658052/strange-behaviour-of-golang-udp-server
 		_ = udpConn.SetReadBuffer(1048576) // 1 MiB
@@ -130,11 +131,8 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 
 			key := cliAddr.String()
 
-			var dataCh chan []byte
-			v, ok := track.Get(key)
+			dataCh, ok := track.Get(key)
 			if !ok {
-				dataCh = make(chan []byte)
-				track.Set(key, dataCh)
 				remoteAddr, err := p.addrGetter.Get()
 				if err != nil {
 					l.Error("Fail to get remote address",
@@ -142,11 +140,30 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 					)
 					continue
 				}
-				go handleUDPConn(udpConn, cliAddr, dataCh, finish, streamConn, xnet.AddrPortFrom(remoteAddr, p.ports.RemotePort))
-			} else {
-				dataCh = v
+				dataCh = make(chan []byte, udpSessionQueueLen)
+				track.Set(key, dataCh)
+				untrack := func() {
+					track.Delete(key)
+					l.Debug("Remove udp conn from conntrack table",
+						slog.String("key", key),
+					)
+				}
+				go handleUDPConn(udpConn, cliAddr, dataCh, untrack, streamConn, xnet.AddrPortFrom(remoteAddr, p.ports.RemotePort))
 			}
-			dataCh <- data
+			// This loop serves every client of the port, so it never waits on one
+			// session: a datagram for a session that is still connecting, has
+			// ended, or cannot keep up is dropped once its queue is full.
+			select {
+			case dataCh <- data:
+			default:
+				// Rate-limited so that a flooding client cannot flood the log too.
+				if now := time.Now(); now.Sub(lastDropWarning) >= udpDropWarningInterval {
+					lastDropWarning = now
+					l.Warn("Dropping udp packets, session queue is full",
+						slog.String("clientAddr", key),
+					)
+				}
+			}
 		}
 	}
 }
