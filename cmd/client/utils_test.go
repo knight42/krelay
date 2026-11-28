@@ -123,7 +123,7 @@ svc/q 8000
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			got, err := parseTargetsFile(strings.NewReader(tc.input), tc.defaultNamespace)
+			got, err := parseTargetsFile(strings.NewReader(tc.input), tc.defaultNamespace, "127.0.0.1")
 
 			if len(tc.expectErr) == 0 {
 				require.NoError(t, err)

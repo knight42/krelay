@@ -202,7 +202,7 @@ type target struct {
 	lisAddr   string
 }
 
-func parseTargetsFile(r io.Reader, defaultNamespace string) ([]target, error) {
+func parseTargetsFile(r io.Reader, defaultNamespace, defaultListenAddr string) ([]target, error) {
 	fs := pflag.NewFlagSet("targets", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -210,7 +210,6 @@ func parseTargetsFile(r io.Reader, defaultNamespace string) ([]target, error) {
 		ns         string
 		listenAddr string
 	)
-	const defaultListenAddr = "127.0.0.1"
 
 	fs.StringVarP(&ns, "namespace", "n", defaultNamespace, "namespace")
 	fs.StringVarP(&listenAddr, "address", "l", defaultListenAddr, "listen address")

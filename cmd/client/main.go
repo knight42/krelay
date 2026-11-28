@@ -58,7 +58,7 @@ func (o *Options) Run(ctx context.Context, args []string) error {
 			}
 			defer fin.Close()
 		}
-		targets, err = parseTargetsFile(fin, ns)
+		targets, err = parseTargetsFile(fin, ns, o.address)
 		if err != nil {
 			return err
 		}
