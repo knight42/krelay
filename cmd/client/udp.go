@@ -4,13 +4,12 @@ import (
 	"log/slog"
 	"net"
 
-	"k8s.io/streaming/pkg/httpstream"
-
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/slogutil"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
-func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, untrack func(), serverConn httpstream.Connection, dstAddrPort protocol.AddrPort) {
+func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, untrack func(), t *tunnel.Tunnel, dstAddrPort protocol.AddrPort) {
 	requestID := protocol.NewRequestID()
 	l := slog.With(slog.String(slogutil.KeyRequestID, requestID))
 	defer l.Debug("handleUDPConn exit")
@@ -21,32 +20,9 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 		slog.String("clientAddr", cliAddr.String()),
 	)
 
-	dataStream, errorChan, err := createStream(serverConn, requestID)
+	stream, err := t.Dial(requestID, protocol.UDP, dstAddrPort)
 	if err != nil {
-		l.Error("Fail to create stream", slogutil.Error(err))
-		return
-	}
-
-	hdr := protocol.Header{
-		RequestID: requestID,
-		Protocol:  protocol.UDP,
-		Port:      dstAddrPort.Port(),
-		Addr:      dstAddrPort.Addr(),
-	}
-	_, err = dataStream.Write(hdr.Marshal())
-	if err != nil {
-		l.Error("Fail to write header", slogutil.Error(err))
-		return
-	}
-
-	var ack protocol.Acknowledgement
-	err = ack.FromReader(dataStream)
-	if err != nil {
-		l.Error("Fail to receive ack", slogutil.Error(err))
-		return
-	}
-	if ack.Code != protocol.AckCodeOK {
-		l.Error("Fail to connect", slogutil.Error(ack.Code))
+		l.Error("Fail to dial", slogutil.Error(err))
 		return
 	}
 
@@ -65,33 +41,27 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 			case <-upClosed:
 				return
 			}
-			if _, err := dataStream.Write(data); err != nil {
+			if _, err := stream.Write(data); err != nil {
 				return
 			}
 		}
 	}()
 
-	go func() {
-		defer l.Debug("Server close connection")
-		defer close(upClosed)
-
-		buf := make([]byte, protocol.MaxUDPFrameLen)
-		for {
-			n, err := protocol.ReadUDPFrame(dataStream, buf)
-			if err != nil {
-				return
-			}
-
-			_, err = clientConn.WriteTo(buf[:n], cliAddr)
-			if err != nil {
-				return
-			}
+	// Relay replies until the server ends the session.
+	buf := make([]byte, protocol.MaxUDPFrameLen)
+	for {
+		n, err := protocol.ReadUDPFrame(stream, buf)
+		if err != nil {
+			break
 		}
-	}()
+		if _, err := clientConn.WriteTo(buf[:n], cliAddr); err != nil {
+			break
+		}
+	}
+	l.Debug("Server close connection")
+	close(upClosed)
 
-	// always expect something on errorChan (it may be nil)
-	err = <-errorChan
-	if err != nil {
+	if err := stream.Close(); err != nil {
 		l.Error("Unexpected error from stream", slogutil.Error(err))
 	}
 }

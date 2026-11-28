@@ -16,6 +16,7 @@ import (
 	"github.com/knight42/krelay/pkg/ports"
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
 // fakeUDPPeer plays the far end of the port-forward connection. It rejects the
@@ -87,7 +88,7 @@ func TestPortForwarderUDP_FailedSessionDoesNotStallOtherClients(t *testing.T) {
 		}
 		require.NoError(t, fwd.listen())
 		defer fwd.udpListener.Close()
-		go fwd.run(serverConn)
+		go fwd.run(tunnel.New(serverConn))
 
 		send := func(payload string) {
 			c, err := net.Dial(ports.ProtocolUDP, fwd.udpListener.LocalAddr().String())

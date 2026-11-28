@@ -3,16 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
-	"net/http"
-	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/pflag"
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,45 +15,10 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
-	"github.com/knight42/krelay/pkg/slogutil"
 )
-
-func sendHeartbeats(c httpstream.Connection, interval time.Duration) {
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	for {
-		select {
-		case <-c.CloseChan():
-			return
-		case <-tick.C:
-			reqID := protocol.NewRequestID()
-			stream, errCh, err := createStream(c, reqID)
-			if err != nil {
-				slog.Error("Fail to create heartbeat stream", slogutil.Error(err))
-				return
-			}
-			go func() {
-				if err := <-errCh; err != nil {
-					slog.Warn("Heartbeat stream error", slogutil.Error(err))
-				}
-			}()
-			hdr := protocol.Header{
-				RequestID: reqID,
-				Protocol:  protocol.Keepalive,
-			}
-			if _, err := stream.Write(hdr.Marshal()); err != nil {
-				slog.Error("Fail to send heartbeat", slogutil.Error(err))
-				_ = stream.Close()
-				return
-			}
-			_ = stream.Close()
-		}
-	}
-}
 
 func copyBuffer(b []byte) []byte {
 	c := make([]byte, len(b))
@@ -126,52 +85,6 @@ func addrGetterForObject(obj runtime.Object, cs kubernetes.Interface, ns string)
 	}
 
 	return nil, fmt.Errorf("unknown object: %T", obj)
-}
-
-func createStream(c httpstream.Connection, reqID string) (dataStream httpstream.Stream, errCh chan error, err error) {
-	// create error stream
-	headers := http.Header{}
-	headers.Set(corev1.StreamType, corev1.StreamTypeError)
-	headers.Set(corev1.PortHeader, strconv.Itoa(protocol.ServerPort))
-	headers.Set(corev1.PortForwardRequestIDHeader, reqID)
-	errStream, err := c.CreateStream(headers)
-	if err != nil {
-		return nil, nil, errors.New("create error stream")
-	}
-	// we're not writing to this stream
-	_ = errStream.Close()
-
-	// create data stream
-	headers.Set(corev1.StreamType, corev1.StreamTypeData)
-	dataStream, err = c.CreateStream(headers)
-	if err != nil {
-		c.RemoveStreams(errStream)
-		return nil, nil, fmt.Errorf("create data stream: %w", err)
-	}
-
-	errCh = make(chan error)
-	go func() {
-		message, err := io.ReadAll(errStream)
-		// The connection tracks every stream it creates until it is removed.
-		// The pair is done once its error stream ends.
-		c.RemoveStreams(errStream, dataStream)
-		errMsg := string(message)
-		switch {
-		case err != nil:
-			errMsg = err.Error()
-			errCh <- fmt.Errorf("error reading from error stream: %w", err)
-		case len(message) > 0:
-			errCh <- fmt.Errorf("an error occurred forwarding: %v", errMsg)
-		}
-		close(errCh)
-
-		// check if the spdy connection is corrupted
-		if ok, _ := filepath.Match("*network namespace for sandbox * is closed", errMsg); ok {
-			_ = c.Close()
-		}
-	}()
-
-	return dataStream, errCh, nil
 }
 
 func validateFields(fields []string) error {

@@ -148,48 +148,15 @@ func handleConn(ctx context.Context, c *net.TCPConn, dialer *net.Dialer) {
 
 	dstAddr := protocol.AddrPortFrom(hdr.Addr, hdr.Port).String()
 	l := slog.With(slog.String(slogutil.KeyRequestID, hdr.RequestID))
+	var network string
 	switch hdr.Protocol {
 	case protocol.TCP:
-		upstreamConn, err := dialer.DialContext(ctx, "tcp", dstAddr)
-		if err != nil {
-			l.Error("Fail to create tcp connection", slog.String(slogutil.KeyDestAddr, dstAddr), slogutil.Error(err))
-			_ = writeACK(c, protocol.Acknowledgement{
-				Code: ackCodeFromErr(err),
-			})
-			return
-		}
-		err = writeACK(c, protocol.Acknowledgement{
-			Code: protocol.AckCodeOK,
-		})
-		if err != nil {
-			l.Error("Fail to write ack", slogutil.Error(err))
-			return
-		}
-		l.Info("Start proxy tcp request", slog.String(slogutil.KeyDestAddr, dstAddr))
-		proxyTCP(hdr.RequestID, c, upstreamConn.(*net.TCPConn))
-
+		network = "tcp"
 	case protocol.UDP:
-		upstreamConn, err := dialer.DialContext(ctx, "udp", dstAddr)
-		if err != nil {
-			l.Error("Fail to create udp connection", slog.String(slogutil.KeyDestAddr, dstAddr), slogutil.Error(err))
-			_ = writeACK(c, protocol.Acknowledgement{
-				Code: ackCodeFromErr(err),
-			})
-			return
-		}
-		err = writeACK(c, protocol.Acknowledgement{
-			Code: protocol.AckCodeOK,
-		})
-		if err != nil {
-			l.Error("Fail to write ack", slogutil.Error(err))
-			return
-		}
-		l.Info("Start proxy udp request", slog.String(slogutil.KeyDestAddr, dstAddr))
-		proxyUDP(hdr.RequestID, c, upstreamConn)
-
+		network = "udp"
 	case protocol.Keepalive:
 		l.Debug("Heartbeat received")
-
+		return
 	default:
 		l.Error("Unknown protocol", slog.String(slogutil.KeyDestAddr, dstAddr), slog.Any(slogutil.KeyProtocol, hdr.Protocol))
 		err = writeACK(c, protocol.Acknowledgement{
@@ -197,8 +164,33 @@ func handleConn(ctx context.Context, c *net.TCPConn, dialer *net.Dialer) {
 		})
 		if err != nil {
 			l.Error("Fail to write ack", slogutil.Error(err))
-			return
 		}
+		return
+	}
+	l = l.With(slog.String(slogutil.KeyProtocol, network), slog.String(slogutil.KeyDestAddr, dstAddr))
+
+	upstreamConn, err := dialer.DialContext(ctx, network, dstAddr)
+	if err != nil {
+		l.Error("Fail to connect upstream", slogutil.Error(err))
+		_ = writeACK(c, protocol.Acknowledgement{
+			Code: ackCodeFromErr(err),
+		})
+		return
+	}
+	defer upstreamConn.Close()
+
+	err = writeACK(c, protocol.Acknowledgement{
+		Code: protocol.AckCodeOK,
+	})
+	if err != nil {
+		l.Error("Fail to write ack", slogutil.Error(err))
+		return
+	}
+	l.Info("Start proxy request")
+	if hdr.Protocol == protocol.TCP {
+		proxyTCP(hdr.RequestID, c, upstreamConn.(*net.TCPConn))
+	} else {
+		proxyUDP(hdr.RequestID, c, upstreamConn)
 	}
 }
 

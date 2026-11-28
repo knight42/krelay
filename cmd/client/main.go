@@ -23,6 +23,7 @@ import (
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
 	"github.com/knight42/krelay/pkg/slogutil"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
 type Options struct {
@@ -145,24 +146,31 @@ func (o *Options) Run(ctx context.Context, args []string) error {
 		return fmt.Errorf("unable to listen on any of the requested ports")
 	}
 
-	createdJob, err := o.kf.RunServerJob(ctx)
+	return serveTunnel(ctx, o.kf, func(t *tunnel.Tunnel) {
+		for _, pf := range portForwarders {
+			go pf.run(t)
+		}
+	})
+}
+
+// serveTunnel starts krelay-server, calls serve with the tunnel to it, and blocks
+// until ctx is done or the connection to krelay-server is lost.
+func serveTunnel(ctx context.Context, kf *kube.Flags, serve func(*tunnel.Tunnel)) error {
+	job, err := kf.RunServerJob(ctx)
 	if err != nil {
 		return err
 	}
-	defer createdJob.Close()
+	defer job.Close()
 
-	streamConn := createdJob.StreamConn()
-	go sendHeartbeats(streamConn, 5*time.Second)
-	for _, pf := range portForwarders {
-		go pf.run(streamConn)
-	}
+	t := tunnel.New(job.StreamConn())
+	go t.KeepAlive(5 * time.Second)
+	serve(t)
 
 	select {
-	case <-streamConn.CloseChan():
+	case <-t.Done():
 		slog.Info("Lost connection to krelay-server pod")
 	case <-ctx.Done():
 	}
-
 	return nil
 }
 

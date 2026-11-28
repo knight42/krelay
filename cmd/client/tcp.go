@@ -6,13 +6,12 @@ import (
 	"log/slog"
 	"net"
 
-	"k8s.io/streaming/pkg/httpstream"
-
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/slogutil"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
-func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAddrPort protocol.AddrPort) {
+func handleTCPConn(clientConn net.Conn, t *tunnel.Tunnel, dstAddrPort protocol.AddrPort) {
 	defer clientConn.Close()
 
 	requestID := protocol.NewRequestID()
@@ -24,32 +23,9 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 		slog.String("clientAddr", clientConn.RemoteAddr().String()),
 	)
 
-	dataStream, errorChan, err := createStream(serverConn, requestID)
+	stream, err := t.Dial(requestID, protocol.TCP, dstAddrPort)
 	if err != nil {
-		l.Error("Fail to create stream", slogutil.Error(err))
-		return
-	}
-
-	hdr := protocol.Header{
-		RequestID: requestID,
-		Protocol:  protocol.TCP,
-		Port:      dstAddrPort.Port(),
-		Addr:      dstAddrPort.Addr(),
-	}
-	_, err = dataStream.Write(hdr.Marshal())
-	if err != nil {
-		l.Error("Fail to write header", slogutil.Error(err))
-		return
-	}
-
-	var ack protocol.Acknowledgement
-	err = ack.FromReader(dataStream)
-	if err != nil {
-		l.Error("Fail to receive ack", slogutil.Error(err))
-		return
-	}
-	if ack.Code != protocol.AckCodeOK {
-		l.Error("Fail to connect", slogutil.Error(ack.Code))
+		l.Error("Fail to dial", slogutil.Error(err))
 		return
 	}
 
@@ -58,7 +34,7 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 
 	go func() {
 		// Copy from the remote side to the local port.
-		if _, err := io.Copy(clientConn, dataStream); err != nil && !errors.Is(err, net.ErrClosed) {
+		if _, err := io.Copy(clientConn, stream); err != nil && !errors.Is(err, net.ErrClosed) {
 			l.Error("Fail to copy from remote stream to local connection", slogutil.Error(err))
 		}
 
@@ -68,10 +44,10 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 
 	go func() {
 		// inform server we're not sending any more data after copy unblocks
-		defer dataStream.Close()
+		defer func() { _ = stream.CloseWrite() }()
 
 		// Copy from the local port to the remote side.
-		if _, err := io.Copy(dataStream, clientConn); err != nil && !errors.Is(err, net.ErrClosed) {
+		if _, err := io.Copy(stream, clientConn); err != nil && !errors.Is(err, net.ErrClosed) {
 			l.Error("Fail to copy from local connection to remote stream", slogutil.Error(err))
 			// break out of the select below without waiting for the other copy to finish
 			close(localError)
@@ -84,14 +60,7 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 	case <-localError:
 	}
 
-	// Release the stream before waiting on errorChan. A stream that is open but
-	// no longer read parks the spdystream frame worker its id maps to on the next
-	// inbound DATA frame, stalling every other stream on that worker.
-	_ = dataStream.Reset()
-
-	// always expect something on errorChan (it may be nil)
-	err = <-errorChan
-	if err != nil {
+	if err := stream.Close(); err != nil {
 		l.Error("Unexpected error from stream", slogutil.Error(err))
 	}
 }

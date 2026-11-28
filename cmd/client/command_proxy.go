@@ -7,14 +7,13 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"time"
 
 	"github.com/spf13/cobra"
-	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/knight42/krelay/pkg/kube"
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/slogutil"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
 // socks5Handshake was excerpted from https://github.com/shadowsocks/go-shadowsocks2/blob/e1fe9ea737409e4d71efaa65e3caefa42a8fc188/socks/socks.go
@@ -110,7 +109,7 @@ func socks5Handshake(clientConn net.Conn) (ap protocol.AddrPort, err error) {
 	return protocol.AddrPortFrom(addr, port), nil
 }
 
-func handleSOCKS5Conn(clientConn net.Conn, serverConn httpstream.Connection) {
+func handleSOCKS5Conn(clientConn net.Conn, t *tunnel.Tunnel) {
 	ap, err := socks5Handshake(clientConn)
 	if err != nil {
 		_ = clientConn.Close()
@@ -118,14 +117,14 @@ func handleSOCKS5Conn(clientConn net.Conn, serverConn httpstream.Connection) {
 		return
 	}
 
-	handleTCPConn(clientConn, serverConn, ap)
+	handleTCPConn(clientConn, t, ap)
 }
 
-func runSOCKS5Server(l net.Listener, streamConn httpstream.Connection) {
+func runSOCKS5Server(l net.Listener, t *tunnel.Tunnel) {
 	slog.Info("SOCKS5 server is running", slog.String("address", l.Addr().String()))
 	for {
 		select {
-		case <-streamConn.CloseChan():
+		case <-t.Done():
 			return
 		default:
 		}
@@ -135,7 +134,7 @@ func runSOCKS5Server(l net.Listener, streamConn httpstream.Connection) {
 			slog.Error("Fail to accept tcp connection", slogutil.Error(err))
 			return
 		}
-		go handleSOCKS5Conn(c, streamConn)
+		go handleSOCKS5Conn(c, t)
 	}
 }
 
@@ -152,24 +151,9 @@ func (o *proxyOptions) Run(ctx context.Context, _ []string) error {
 	}
 	defer l.Close()
 
-	createdJob, err := o.kf.RunServerJob(ctx)
-	if err != nil {
-		return err
-	}
-
-	defer createdJob.Close()
-
-	streamConn := createdJob.StreamConn()
-	go sendHeartbeats(streamConn, 5*time.Second)
-	go runSOCKS5Server(l, streamConn)
-
-	select {
-	case <-streamConn.CloseChan():
-		slog.Info("Lost connection to krelay-server pod")
-	case <-ctx.Done():
-	}
-
-	return nil
+	return serveTunnel(ctx, o.kf, func(t *tunnel.Tunnel) {
+		go runSOCKS5Server(l, t)
+	})
 }
 
 func newProxyCommand(kf *kube.Flags) *cobra.Command {

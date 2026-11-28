@@ -14,6 +14,7 @@ import (
 	"k8s.io/streaming/pkg/httpstream/spdy"
 
 	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
 // fakePortForward plays the far end of the port-forward connection: the
@@ -83,7 +84,7 @@ func TestHandleTCPConn_CancelledDownloadDoesNotStallLaterConnections(t *testing.
 		dst := protocol.AddrPortFrom(protocol.AddrFromHost("backend"), 80)
 
 		app, local := net.Pipe()
-		go handleTCPConn(local, serverConn, dst)
+		go handleTCPConn(local, tunnel.New(serverConn), dst)
 		_, err = io.ReadFull(app, make([]byte, len("chunk")))
 		require.NoError(t, err, "the download never started")
 		require.NoError(t, app.Close())
@@ -92,7 +93,7 @@ func TestHandleTCPConn_CancelledDownloadDoesNotStallLaterConnections(t *testing.
 		// Stream ids advance by two per stream, so four more connections cover every worker.
 		for i := range 4 {
 			app, local := net.Pipe()
-			go handleTCPConn(local, serverConn, dst)
+			go handleTCPConn(local, tunnel.New(serverConn), dst)
 
 			_, err := app.Write([]byte("ping"))
 			require.NoError(t, err, "connection %d was accepted but never forwarded", i)
