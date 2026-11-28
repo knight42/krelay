@@ -5,8 +5,18 @@ on:
       image_tag:
         description: 'The server image tag'
         required: true
+  workflow_call:
+    inputs:
+      image_tag:
+        description: 'The server image tag'
+        required: true
+        type: string
+      latest:
+        description: 'Also tag the image as latest'
+        default: false
+        type: boolean
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: push-server-image-${{ inputs.image_tag }}
   cancel-in-progress: true
 jobs:
   push-image:
@@ -32,11 +42,11 @@ jobs:
 
     - name: Build and Push Image
       uses: docker/build-push-action@v7
-      env:
-        IMAGE_TAG: ${{ github.event.inputs.image_tag }}
       with:
         context: .
         file: manifests/Dockerfile-server
         push: true
-        tags: ghcr.io/knight42/krelay-server:${{ env.IMAGE_TAG }}
+        tags: |
+          ghcr.io/knight42/krelay-server:${{ inputs.image_tag }}
+          ${{ inputs.latest && 'ghcr.io/knight42/krelay-server:latest' || '' }}
         platforms: linux/amd64,linux/arm/v7,linux/arm64

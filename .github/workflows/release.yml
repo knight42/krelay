@@ -10,7 +10,18 @@ permissions:
 env:
   GO_VERSION: stable
 jobs:
+  server-image:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/push-server-image.yml
+    with:
+      image_tag: ${{ github.ref_name }}
+      latest: true
+
   release:
+    # The client defaults to the server image with its own tag.
+    needs: server-image
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
