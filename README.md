@@ -58,7 +58,7 @@ $ cat > targets.txt <<EOF
 # The default namespace is used if no namespace is specified
 svc/nginx 8080:80
 
-# Use 192.168.1.101 as the local listen address instead of 127.0.0.1
+# Use 192.168.1.101 as the local listen address instead of --address (127.0.0.1 by default)
 -l 192.168.1.101 host/redis.cn-north-1.cache.amazonaws.com 6379
 EOF
 
