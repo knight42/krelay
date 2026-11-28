@@ -20,12 +20,6 @@ func New(d time.Duration) Alarm {
 	}
 }
 
-func stopTimer(t *time.Timer) {
-	if !t.Stop() {
-		<-t.C
-	}
-}
-
 func (a *Alarm) Start() {
 	go func() {
 		t := time.NewTimer(a.d)
@@ -33,11 +27,9 @@ func (a *Alarm) Start() {
 			select {
 			case <-t.C:
 				close(a.done)
-				stopTimer(t)
 				return
 
 			case <-a.reset:
-				stopTimer(t)
 				t.Reset(a.d)
 			}
 		}
