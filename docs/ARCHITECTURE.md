@@ -31,7 +31,7 @@ version(1) | total length(2) | request id(5) | protocol(1) | port(2) | addr type
 
 ## Service targeting
 
-`cmd/client/utils.go:addrGetterForObject` picks a destination in this order for `svc/X`:
+`pkg/resolve` picks a destination in this order for `svc/X`:
 
 1. `Spec.Type == ExternalName` → `Spec.ExternalName` (hostname).
 2. `Spec.ClusterIP` set and not `None` → cluster IP (static).
@@ -47,7 +47,8 @@ For workloads (Deployment / StatefulSet / ReplicaSet / DaemonSet), the dynamic w
 
 - `pkg/kube` — Job lifecycle, REST config, SPDY-over-websocket dialer with SPDY fallback.
 - `pkg/remoteaddr` — `Getter` interface; `static.go` for fixed IP/host, `dynamic.go` for pod-selector watches.
-- `pkg/ports` — parses `8080:http`, `:53@udp`, etc. Uses the target object to resolve named ports and infer protocol.
+- `pkg/resolve` — turns `ip/`, `host/` or a Kubernetes object into an address source and the ports the object declares. Workload kinds are listed once, in `workload`.
+- `pkg/ports` — parses `8080:http`, `:53@udp`, etc. Resolves named ports and infers protocol from the declared ports.
 - `pkg/protocol` — the wire protocol, the only package both binaries import: header, ack, `Addr`/`AddrPort`, UDP framing, `ServerPort`. Changing it can break clients and servers from other releases.
 - `pkg/tunnel` — client side of a relay stream: opens the port-forward stream pair, does the header/ack handshake, sends heartbeats, and releases the pair on `Close`.
 - `pkg/slogutil` — log attribute helpers and keys.
