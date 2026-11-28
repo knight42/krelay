@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"time"
 
 	"k8s.io/streaming/pkg/httpstream"
 
@@ -19,6 +20,10 @@ import (
 // absorbs what the client sends while the session's streams are set up, about
 // three round trips to the server pod.
 const udpSessionQueueLen = 128
+
+// udpDropWarningInterval is the minimum gap between warnings about dropped UDP
+// packets.
+const udpDropWarningInterval = 10 * time.Second
 
 type portForwarder struct {
 	addrGetter remoteaddr.Getter
@@ -101,6 +106,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 			slogutil.Uint16(constants.LogFieldRemotePort, p.ports.RemotePort),
 		)
 		track := newConnTrack()
+		var lastDropWarning time.Time
 
 		// https://stackoverflow.com/questions/19658052/strange-behaviour-of-golang-udp-server
 		_ = udpConn.SetReadBuffer(1048576) // 1 MiB
@@ -150,6 +156,13 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 			select {
 			case dataCh <- data:
 			default:
+				// Rate-limited so that a flooding client cannot flood the log too.
+				if now := time.Now(); now.Sub(lastDropWarning) >= udpDropWarningInterval {
+					lastDropWarning = now
+					l.Warn("Dropping udp packets, session queue is full",
+						slog.String("clientAddr", key),
+					)
+				}
 			}
 		}
 	}
