@@ -5,25 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/tailscale/tailcat"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/term"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
-
-	"github.com/knight42/krelay/pkg/kube"
 )
 
 const serverSSHPort = 22
@@ -65,7 +55,7 @@ func (o *options) withSSHConn(ctx context.Context, nodeName string, run func(net
 		defer conn.Close()
 		return run(conn)
 	}
-	tn, err := o.dialSSHTunnel(ctx, nodeName, true)
+	tn, err := o.startTunnelSession(ctx, nodeName, true)
 	if err != nil {
 		return err
 	}
@@ -78,86 +68,6 @@ func (o *options) withSSHConn(ctx context.Context, nodeName string, run func(net
 	}
 	defer conn.Close()
 	return run(conn)
-}
-
-// sshTunnel is an established tunnel to a krelay-server running on a node.
-type sshTunnel struct {
-	tc *tailcat.Client
-	sj *kube.ServerJob // nil when connecting to an existing server via --server-token
-}
-
-func (t *sshTunnel) Close() {
-	t.tc.Close()
-	if t.sj != nil {
-		t.sj.Close()
-	}
-}
-
-// dialSSHTunnel creates a krelay-server Job scheduled on the target node and
-// establishes the WireGuard tunnel to it, leaving heartbeat and path-monitor
-// goroutines running until ctx is canceled. The caller must Close the result.
-func (o *options) dialSSHTunnel(ctx context.Context, nodeName string, quietPathLogs bool) (*sshTunnel, error) {
-	// Start loading the DERP map now so the region code is usually ready,
-	// at no extra latency, by the time the tunnel logs mention the region.
-	regions := startDERPRegionResolver(ctx, http.DefaultClient, o.derpMapURL)
-
-	priv := key.NewNode()
-	token := o.serverToken
-	var sj *kube.ServerJob
-	if token == "" {
-		restCfg, err := o.cf.ToRESTConfig()
-		if err != nil {
-			return nil, err
-		}
-		cs, err := kubernetes.NewForConfig(restCfg)
-		if err != nil {
-			return nil, err
-		}
-		// Fail fast on a bad node name: the Job pins the pod via spec.nodeName,
-		// which bypasses scheduling, so it would stay Pending forever.
-		if _, err := cs.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{}); err != nil {
-			return nil, fmt.Errorf("node %q: %w", nodeName, err)
-		}
-
-		sj, err = startServer(ctx, o, priv, nodeName)
-		if err != nil {
-			return nil, err
-		}
-		tokenCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		token, err = sj.ReadToken(tokenCtx)
-		cancel()
-		if err != nil {
-			sj.Close()
-			return nil, fmt.Errorf("read connection token from pod logs: %w", err)
-		}
-		slog.Debug("Got connection token", slog.String("token", token))
-	}
-
-	tcLogf := logger.Discard
-	if o.verbosity >= 5 {
-		tcLogf = logger.WithPrefix(log.Printf, "tailcat: ")
-	}
-	tc := &tailcat.Client{
-		Server: tailcat.Addr(token),
-		Key:    priv,
-		Logf:   tcLogf,
-	}
-
-	slog.Info("Establishing tunnel to krelay-server")
-	establishCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	err := establishTunnel(establishCtx, tc, regions)
-	cancel()
-	if err != nil {
-		tc.Close()
-		if sj != nil {
-			sj.Close()
-		}
-		return nil, fmt.Errorf("establish tunnel: %w", err)
-	}
-
-	go maintainHeartbeat(ctx, tc)
-	go monitorPath(ctx, tc, regions, quietPathLogs)
-	return &sshTunnel{tc: tc, sj: sj}, nil
 }
 
 // sshClientConfig returns the client config for the krelay-server SSH server.

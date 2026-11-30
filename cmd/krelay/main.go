@@ -11,9 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,7 +27,6 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 
 	"github.com/knight42/krelay/pkg/kube"
 	"github.com/knight42/krelay/pkg/ports"
@@ -251,65 +248,26 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 		}
 	}
 
-	// Start loading the DERP map now so the region code is usually ready,
-	// at no extra latency, by the time the tunnel logs mention the region.
-	regions := startDERPRegionResolver(ctx, http.DefaultClient, o.derpMapURL)
-
-	priv := key.NewNode()
-	token := o.serverToken
-	var sj *kube.ServerJob
-	if token == "" {
-		sj, err = startServer(ctx, o, priv, "")
-		if err != nil {
-			return err
-		}
-		defer sj.Close()
-
-		tokenCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		token, err = sj.ReadToken(tokenCtx)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("read connection token from pod logs: %w", err)
-		}
-		slog.Debug("Got connection token", slog.String("token", token))
-	}
-
-	tcLogf := logger.Discard
-	if o.verbosity >= 5 {
-		tcLogf = logger.WithPrefix(log.Printf, "tailcat: ")
-	}
-	tc := &tailcat.Client{
-		Server: tailcat.Addr(token),
-		Key:    priv,
-		Logf:   tcLogf,
-	}
-	defer tc.Close()
-
-	slog.Info("Establishing tunnel to krelay-server")
-	establishCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	err = establishTunnel(establishCtx, tc, regions)
-	cancel()
+	s, err := o.startTunnelSession(ctx, "", false)
 	if err != nil {
-		return fmt.Errorf("establish tunnel: %w", err)
+		return err
 	}
+	defer s.Close()
 
 	// Canceled on return before the listeners close, so accept loops exit quietly.
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	podGone := watchServerPod(ctx, sj)
-	go maintainHeartbeat(ctx, tc)
-	go monitorPath(ctx, tc, regions, false)
 	for _, f := range fwds {
 		if f.bound() {
-			go f.run(ctx, tc)
+			go f.run(ctx, s.tc)
 		}
 	}
 
 	select {
 	case <-ctx.Done():
 		return nil
-	case reason := <-podGone:
-		return fmt.Errorf("krelay-server pod %s %s", sj.PodName, reason)
+	case reason := <-s.podGone:
+		return fmt.Errorf("krelay-server pod %s %s", s.sj.PodName, reason)
 	}
 }
 

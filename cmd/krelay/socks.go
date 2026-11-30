@@ -6,17 +6,13 @@ import (
 	"log"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"strconv"
 	"time"
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/net/socks5"
-	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
-
-	"github.com/knight42/krelay/pkg/kube"
 )
 
 func socksListenAddress(address string, args []string) (string, error) {
@@ -50,39 +46,12 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	}
 	defer ln.Close()
 
-	regions := startDERPRegionResolver(ctx, http.DefaultClient, o.derpMapURL)
-	priv := key.NewNode()
-	token := o.serverToken
-	var sj *kube.ServerJob
-	if token == "" {
-		sj, err = startServer(ctx, o, priv, "")
-		if err != nil {
-			return err
-		}
-		defer sj.Close()
-		tokenCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		token, err = sj.ReadToken(tokenCtx)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("read connection token from pod logs: %w", err)
-		}
-	}
-
-	tcLogf := logger.Discard
-	if o.verbosity >= 5 {
-		tcLogf = logger.WithPrefix(log.Printf, "tailcat: ")
-	}
-	tc := &tailcat.Client{Server: tailcat.Addr(token), Key: priv, Logf: tcLogf}
-	defer tc.Close()
-	establishCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	err = establishTunnel(establishCtx, tc, regions)
-	cancel()
+	s, err := o.startTunnelSession(ctx, "", false)
 	if err != nil {
-		return fmt.Errorf("establish tunnel: %w", err)
+		return err
 	}
-	go maintainHeartbeat(ctx, tc)
-	go monitorPath(ctx, tc, regions, false)
-	podGone := watchServerPod(ctx, sj)
+	defer s.Close()
+	tc := s.tc
 
 	ss := &socks5.Server{
 		Logf: logger.WithPrefix(log.Printf, "socks5: "),
@@ -109,8 +78,8 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- ss.Serve(ln) }()
 	select {
-	case reason := <-podGone:
-		return fmt.Errorf("krelay-server pod %s %s", sj.PodName, reason)
+	case reason := <-s.podGone:
+		return fmt.Errorf("krelay-server pod %s %s", s.sj.PodName, reason)
 	case err := <-serveErr:
 		if err != nil && ctx.Err() == nil {
 			return fmt.Errorf("serve SOCKS5: %w", err)
