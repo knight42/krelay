@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path"
@@ -102,6 +103,7 @@ type copyFS struct {
 	readlink func(string) (string, error)
 	symlink  func(string, string) error
 	remove   func(string) error
+	rename   func(string, string) error
 }
 
 func localCopyFS(root *os.Root) copyFS {
@@ -120,7 +122,7 @@ func localCopyFS(root *os.Root) copyFS {
 			return root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		},
 		mkdir: func(name string) error { return root.Mkdir(name, 0700) },
-		chmod: root.Chmod, readlink: root.Readlink, symlink: root.Symlink, remove: root.Remove,
+		chmod: root.Chmod, readlink: root.Readlink, symlink: root.Symlink, remove: root.Remove, rename: root.Rename,
 	}
 }
 
@@ -132,6 +134,8 @@ func remoteCopyFS(client *sftp.Client) copyFS {
 			return client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 		},
 		mkdir: client.Mkdir, chmod: client.Chmod, readlink: client.ReadLink, symlink: client.Symlink, remove: client.Remove,
+		// Per the SFTP spec, rename fails if the target exists; posix-rename replaces it.
+		rename: client.PosixRename,
 	}
 }
 
@@ -241,28 +245,40 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 	if input != nil {
 		defer input.Close()
 	}
-	// Unlink instead of following destination symlinks or truncating hardlinks.
-	// Exclusive creation also prevents a concurrent symlink replacement.
+	// Build the entry under a hidden name, then rename it over the destination: a
+	// failed copy keeps the existing file, and rename replaces destination links
+	// instead of following symlinks or truncating hardlinks. Exclusive creation
+	// also prevents a concurrent symlink replacement.
 	if existing, err := dstFS.lstat(dst); err == nil {
 		if existing.IsDir() {
 			return fmt.Errorf("cannot replace directory: %s", dst)
 		}
-		if err := dstFS.remove(dst); err != nil {
-			return err
-		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	tmp := path.Join(path.Dir(dst), fmt.Sprintf(".%s.krelay-%08x", path.Base(dst), rand.Uint32()))
 	if info.Mode()&os.ModeSymlink != 0 {
-		return dstFS.symlink(target, dst)
+		if err := dstFS.symlink(target, tmp); err != nil {
+			return err
+		}
+	} else {
+		output, err := dstFS.create(tmp)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(output, input)
+		err = errors.Join(copyErr, output.Close())
+		if err == nil {
+			err = dstFS.chmod(tmp, info.Mode().Perm())
+		}
+		if err != nil {
+			_ = dstFS.remove(tmp)
+			return err
+		}
 	}
-	output, err := dstFS.create(dst)
-	if err != nil {
+	if err := dstFS.rename(tmp, dst); err != nil {
+		_ = dstFS.remove(tmp)
 		return err
 	}
-	_, copyErr := io.Copy(output, input)
-	if err := errors.Join(copyErr, output.Close()); err != nil {
-		return err
-	}
-	return dstFS.chmod(dst, info.Mode().Perm())
+	return nil
 }
