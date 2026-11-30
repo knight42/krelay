@@ -10,7 +10,37 @@ permissions:
 env:
   GO_VERSION: stable
 jobs:
+  server-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@v4
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+    - name: Log in to the Container registry
+      uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: Build and Push Image
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        file: manifests/Dockerfile-server
+        push: true
+        tags: |
+          ghcr.io/knight42/krelay-server:${{ github.ref_name }}
+          ghcr.io/knight42/krelay-server:latest
+        platforms: linux/amd64,linux/arm/v7,linux/arm64
+
   release:
+    # The client defaults to the server image with its own tag.
+    needs: server-image
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
