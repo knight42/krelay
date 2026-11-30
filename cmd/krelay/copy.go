@@ -256,29 +256,49 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	tmp := path.Join(path.Dir(dst), fmt.Sprintf(".%s.krelay-%08x", path.Base(dst), rand.Uint32()))
+	var output io.WriteCloser
+	create := func(name string) (err error) {
+		output, err = dstFS.create(name)
+		return err
+	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		if err := dstFS.symlink(target, tmp); err != nil {
-			return err
-		}
-	} else {
-		output, err := dstFS.create(tmp)
-		if err != nil {
-			return err
-		}
+		create = func(name string) error { return dstFS.symlink(target, name) }
+	}
+	tmp, err := dstFS.createTemp(dst, create)
+	if err != nil {
+		return err
+	}
+	if output != nil {
 		_, copyErr := io.Copy(output, input)
 		err = errors.Join(copyErr, output.Close())
 		if err == nil {
 			err = dstFS.chmod(tmp, info.Mode().Perm())
 		}
-		if err != nil {
-			_ = dstFS.remove(tmp)
-			return err
+	}
+	if err == nil {
+		err = dstFS.rename(tmp, dst)
+	}
+	if err != nil {
+		_ = dstFS.remove(tmp)
+	}
+	return err
+}
+
+// createTemp creates a hidden entry beside dst with create, which must fail if
+// the name exists, and returns its name. Like os.CreateTemp, it retries with a
+// new random name when one is taken.
+func (fsys copyFS) createTemp(dst string, create func(name string) error) (string, error) {
+	prefix := path.Join(path.Dir(dst), "."+path.Base(dst)+".krelay-")
+	for range 10000 {
+		name := fmt.Sprintf("%s%08x", prefix, rand.Uint32())
+		err := create(name)
+		if err == nil {
+			return name, nil
+		}
+		// SFTP reports EEXIST as a generic failure, so look for the name itself.
+		if _, statErr := fsys.lstat(name); statErr != nil {
+			return "", err
 		}
 	}
-	if err := dstFS.rename(tmp, dst); err != nil {
-		_ = dstFS.remove(tmp)
-		return err
-	}
-	return nil
+	return "", fmt.Errorf("create temporary file beside %s: too many name collisions", dst)
 }
