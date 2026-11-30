@@ -236,8 +236,9 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 
 	priv := key.NewNode()
 	token := o.serverToken
+	var sj *kube.ServerJob
 	if token == "" {
-		sj, err := startServer(ctx, o, priv, "")
+		sj, err = startServer(ctx, o, priv, "")
 		if err != nil {
 			return err
 		}
@@ -271,6 +272,11 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 		return fmt.Errorf("establish tunnel: %w", err)
 	}
 
+	// Canceled on return, before the deferred listener closes, so the accept
+	// loops end quietly when the server pod dies.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	podGone := watchServerPod(ctx, sj)
 	go maintainHeartbeat(ctx, tc)
 	go monitorPath(ctx, tc, regions, false)
 	for _, f := range fwds {
@@ -279,8 +285,12 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 		}
 	}
 
-	<-ctx.Done()
-	return nil
+	select {
+	case <-ctx.Done():
+		return nil
+	case reason := <-podGone:
+		return fmt.Errorf("krelay-server pod %s %s", sj.PodName, reason)
+	}
 }
 
 func newCommand(name string) *cobra.Command {

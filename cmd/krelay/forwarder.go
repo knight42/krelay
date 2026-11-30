@@ -13,6 +13,7 @@ import (
 	"tailscale.com/tailcfg"
 
 	"github.com/knight42/krelay/pkg/constants"
+	"github.com/knight42/krelay/pkg/kube"
 	"github.com/knight42/krelay/pkg/ports"
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/resolver"
@@ -271,4 +272,26 @@ func maintainHeartbeat(ctx context.Context, tc *tailcat.Client) {
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// watchServerPod reports why the server pod is gone once it is confirmed
+// deleted or terminated; the Job never replaces it (backoffLimit 0). A broken
+// watch is not pod death: the tunnel does not depend on the apiserver. The
+// channel never fires without a Job (--server-token).
+func watchServerPod(ctx context.Context, sj *kube.ServerJob) <-chan string {
+	gone := make(chan string, 1)
+	if sj == nil {
+		return gone
+	}
+	go func() {
+		reason, err := sj.WaitPodGone(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("Server pod watch ended", slog.Any("error", err))
+			}
+			return
+		}
+		gone <- reason
+	}()
+	return gone
 }
