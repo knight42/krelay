@@ -93,10 +93,9 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	}
 }
 
-// socksListener wraps SOCKS clients so tailscale's SOCKS5 server relays CONNECT
-// streams like tailcat.ProxyConns. Its handleTCP returns as soon as either
-// io.Copy direction ends and closes both conns, dropping replies to clients
-// that half-close; both copies dispatch to socksClientConn's WriteTo/ReadFrom.
+// socksListener routes both CONNECT copies through socksClientConn's
+// WriteTo/ReadFrom: tailscale's handleTCP closes both conns once either copy
+// ends, which drops the reply to a client that half-closes.
 type socksListener struct{ net.Listener }
 
 func (l socksListener) Accept() (net.Conn, error) {
@@ -107,8 +106,8 @@ func (l socksListener) Accept() (net.Conn, error) {
 	return &socksClientConn{Conn: c, toBackendDone: make(chan struct{}), toClientDone: make(chan struct{})}, nil
 }
 
-// socksTunnelConn marks a tunnel conn dialed for CONNECT. Embedding only
-// net.Conn hides any WriteTo, so io.Copy from it reaches socksClientConn.ReadFrom.
+// socksTunnelConn marks a tunnel conn dialed for CONNECT. It has no WriteTo,
+// so io.Copy from it calls socksClientConn.ReadFrom.
 type socksTunnelConn struct{ net.Conn }
 
 type socksClientConn struct {
@@ -134,16 +133,14 @@ func (c *socksClientConn) ReadFrom(r io.Reader) (int64, error) {
 }
 
 // relayOneWay copies src to dst. After a clean EOF it half-closes dst and waits
-// for the opposite direction; on error it returns at once, and the SOCKS
-// server's closing both conns unblocks the opposite direction.
+// for the opposite direction; on error it returns at once.
 func relayOneWay(dst, src net.Conn, done chan<- struct{}, peerDone <-chan struct{}) (int64, error) {
 	n, err := io.Copy(dst, src)
 	if err != nil {
 		close(done)
 		return n, err
 	}
-	// Like tailcat.ProxyConns, ignore a failed half-close: it only means dst's
-	// peer is already gone.
+	// A failed half-close means dst's peer is gone, as in tailcat.ProxyConns.
 	_ = dst.(interface{ CloseWrite() error }).CloseWrite()
 	close(done)
 	<-peerDone
