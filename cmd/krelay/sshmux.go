@@ -352,10 +352,7 @@ func (o *options) runSSHMux(ctx context.Context, nodeName string) error {
 			slog.Info("Received signal, exiting")
 			return nil
 		case reason := <-tn.podGone:
-			// The pod watch reports deletion within seconds, whereas a dead
-			// WireGuard peer only shows up as 30s dial timeouts. Exiting
-			// promptly gives hung sessions EOF and lets the next invocation
-			// respawn fresh.
+			// Exiting gives hung sessions EOF; the next invocation starts a new server.
 			slog.Info("Shutting down", slog.String("reason", "server pod "+reason))
 			return nil
 		case reason := <-shutdown:

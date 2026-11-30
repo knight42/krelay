@@ -18,8 +18,7 @@ import (
 )
 
 // tunnelSession is an established tunnel to a krelay-server. It owns the
-// server Job, the tailcat client and the heartbeat, path-monitor and pod-watch
-// goroutines; commands own only their listeners or SSH sessions.
+// server Job, the tailcat client and their background goroutines.
 type tunnelSession struct {
 	tc *tailcat.Client
 	sj *kube.ServerJob // nil when connecting to an existing server via --server-token
@@ -37,10 +36,8 @@ func (s *tunnelSession) Close() {
 	}
 }
 
-// startTunnelSession creates a krelay-server Job, scheduled on nodeName when
-// it is non-empty (SSH mode), or uses --server-token, and establishes the
-// WireGuard tunnel to the server, leaving the session's goroutines running
-// until Close. The caller must Close the result.
+// startTunnelSession connects to a new krelay-server Job, pinned to nodeName
+// if set, or to the --server-token server. The caller must Close it.
 func (o *options) startTunnelSession(ctx context.Context, nodeName string, quietPathLogs bool) (*tunnelSession, error) {
 	// Start loading the DERP map now so the region code is usually ready,
 	// at no extra latency, by the time the tunnel logs mention the region.
