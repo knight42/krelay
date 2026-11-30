@@ -11,7 +11,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
 
 	"github.com/knight42/krelay/pkg/ports"
 )
@@ -117,8 +120,11 @@ func Resolve(ctx context.Context, cs kubernetes.Interface, t Target) (AddrGetter
 		if err != nil {
 			return nil, nil, err
 		}
-		return &selectorAddr{cs: cs, namespace: t.Namespace, selector: selector, target: t.String()},
-			namedContainerPorts(podSpec), nil
+		getter, err := watchSelector(ctx, cs, t.Namespace, selector, t.String())
+		if err != nil {
+			return nil, nil, err
+		}
+		return getter, namedContainerPorts(podSpec), nil
 	}
 }
 
@@ -182,22 +188,47 @@ func protoOf(p corev1.Protocol) string {
 }
 
 // selectorAddr picks a ready pod matching a workload's selector on every
-// call, so new connections reach live pods even during rolling updates.
+// call, so new connections reach live pods even during rolling updates. The
+// pods come from a watch-maintained cache, not one apiserver List per call.
 type selectorAddr struct {
-	cs        kubernetes.Interface
-	namespace string
-	selector  string
-	target    string
+	pods     cache.Store
+	selector string
+	target   string
 }
 
-func (s *selectorAddr) Get(ctx context.Context) (string, error) {
-	podList, err := s.cs.CoreV1().Pods(s.namespace).List(ctx, metav1.ListOptions{LabelSelector: s.selector})
-	if err != nil {
-		return "", err
+// watchSelector starts a pod watch for selector that runs until ctx ends.
+func watchSelector(ctx context.Context, cs kubernetes.Interface, namespace, selector, target string) (*selectorAddr, error) {
+	pods := cs.CoreV1().Pods(namespace)
+	// The informer retries a failing List forever, so surface errors such
+	// as a missing RBAC permission here instead of waiting on the cache.
+	if _, err := pods.List(ctx, metav1.ListOptions{LabelSelector: selector, Limit: 1}); err != nil {
+		return nil, err
 	}
+	store, informer := cache.NewInformerWithOptions(cache.InformerOptions{
+		ListerWatcher: &cache.ListWatch{
+			ListWithContextFunc: func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+				opts.LabelSelector = selector
+				return pods.List(ctx, opts)
+			},
+			WatchFuncWithContext: func(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+				opts.LabelSelector = selector
+				return pods.Watch(ctx, opts)
+			},
+		},
+		ObjectType: &corev1.Pod{},
+		Handler:    cache.ResourceEventHandlerFuncs{},
+	})
+	go informer.RunWithContext(ctx)
+	if !cache.WaitFor(ctx, "", informer.HasSyncedChecker()) {
+		return nil, fmt.Errorf("watch pods of %s: %w", target, ctx.Err())
+	}
+	return &selectorAddr{pods: store, selector: selector, target: target}, nil
+}
+
+func (s *selectorAddr) Get(context.Context) (string, error) {
 	var candidates []string
-	for i := range podList.Items {
-		pod := &podList.Items[i]
+	for _, obj := range s.pods.List() {
+		pod := obj.(*corev1.Pod)
 		if pod.Status.PodIP == "" || pod.DeletionTimestamp != nil {
 			continue
 		}
