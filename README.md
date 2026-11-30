@@ -72,8 +72,8 @@ a shell is needed on the node. The server runs a dedicated worker rooted in
 the host filesystem, so absolute paths and absolute symlinks resolve on the
 host. Relative remote paths start at `/`. Regular files, directories, and
 symbolic links are supported; symbolic links are copied as links. Ownership
-is not preserved, and interrupted copies may leave partial results. Existing
-files are replaced without following destination links.
+is not preserved. An existing file is replaced only once its new copy is
+complete; an interrupted copy may leave a hidden temporary file beside it.
 
 This requires a server image with SFTP support. When upgrading a cached `v2`
 image, use `--server.pull-policy=Always` for the new server Job. Existing mux
