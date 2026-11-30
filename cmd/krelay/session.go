@@ -36,9 +36,14 @@ func (s *tunnelSession) Close() {
 	}
 }
 
-// startTunnelSession connects to a new krelay-server Job, pinned to nodeName
-// if set, or to the --server-token server. The caller must Close it.
-func (o *options) startTunnelSession(ctx context.Context, nodeName string, quietPathLogs bool) (*tunnelSession, error) {
+type sessionOptions struct {
+	nodeName      string // pins the server Job to this node for SSH
+	quietPathLogs bool   // logs tunnel path changes at debug level
+}
+
+// startTunnelSession connects to a new krelay-server Job or to the
+// --server-token server. The caller must Close it.
+func (o *options) startTunnelSession(ctx context.Context, opts sessionOptions) (*tunnelSession, error) {
 	// Start loading the DERP map now so the region code is usually ready,
 	// at no extra latency, by the time the tunnel logs mention the region.
 	regions := startDERPRegionResolver(ctx, http.DefaultClient, o.derpMapURL)
@@ -47,7 +52,7 @@ func (o *options) startTunnelSession(ctx context.Context, nodeName string, quiet
 	token := o.serverToken
 	var sj *kube.ServerJob
 	if token == "" {
-		if nodeName != "" {
+		if opts.nodeName != "" {
 			restCfg, err := o.cf.ToRESTConfig()
 			if err != nil {
 				return nil, err
@@ -58,13 +63,13 @@ func (o *options) startTunnelSession(ctx context.Context, nodeName string, quiet
 			}
 			// Fail fast on a bad node name: the Job pins the pod via spec.nodeName,
 			// which bypasses scheduling, so it would stay Pending forever.
-			if _, err := cs.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{}); err != nil {
-				return nil, fmt.Errorf("node %q: %w", nodeName, err)
+			if _, err := cs.CoreV1().Nodes().Get(ctx, opts.nodeName, metav1.GetOptions{}); err != nil {
+				return nil, fmt.Errorf("node %q: %w", opts.nodeName, err)
 			}
 		}
 
 		var err error
-		sj, err = startServer(ctx, o, priv, nodeName)
+		sj, err = startServer(ctx, o, priv, opts.nodeName)
 		if err != nil {
 			return nil, err
 		}
@@ -102,6 +107,6 @@ func (o *options) startTunnelSession(ctx context.Context, nodeName string, quiet
 
 	ctx, stop := context.WithCancel(ctx)
 	go maintainHeartbeat(ctx, tc)
-	go monitorPath(ctx, tc, regions, quietPathLogs)
+	go monitorPath(ctx, tc, regions, opts.quietPathLogs)
 	return &tunnelSession{tc: tc, sj: sj, podGone: watchServerPod(ctx, sj), stop: stop}, nil
 }

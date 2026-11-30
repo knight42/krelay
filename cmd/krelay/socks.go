@@ -46,7 +46,7 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	}
 	defer ln.Close()
 
-	s, err := o.startTunnelSession(ctx, "", false)
+	s, err := o.startTunnelSession(ctx, sessionOptions{})
 	if err != nil {
 		return err
 	}

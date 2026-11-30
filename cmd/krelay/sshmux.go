@@ -283,7 +283,7 @@ func (o *options) runSSHMux(ctx context.Context, nodeName string) error {
 		return nil
 	}
 
-	tn, err := o.startTunnelSession(ctx, nodeName, false)
+	tn, err := o.startTunnelSession(ctx, sessionOptions{nodeName: nodeName})
 	if err != nil {
 		return fail(err)
 	}

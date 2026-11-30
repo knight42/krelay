@@ -248,7 +248,7 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 		}
 	}
 
-	s, err := o.startTunnelSession(ctx, "", false)
+	s, err := o.startTunnelSession(ctx, sessionOptions{})
 	if err != nil {
 		return err
 	}

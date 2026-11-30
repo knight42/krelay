@@ -55,7 +55,7 @@ func (o *options) withSSHConn(ctx context.Context, nodeName string, run func(net
 		defer conn.Close()
 		return run(conn)
 	}
-	tn, err := o.startTunnelSession(ctx, nodeName, true)
+	tn, err := o.startTunnelSession(ctx, sessionOptions{nodeName: nodeName, quietPathLogs: true})
 	if err != nil {
 		return err
 	}
