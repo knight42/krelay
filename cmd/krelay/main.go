@@ -272,8 +272,7 @@ func (o *options) runPortForward(ctx context.Context, args []string, namespace s
 		return fmt.Errorf("establish tunnel: %w", err)
 	}
 
-	// Canceled on return, before the deferred listener closes, so the accept
-	// loops end quietly when the server pod dies.
+	// Canceled on return before the listeners close, so accept loops exit quietly.
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	podGone := watchServerPod(ctx, sj)

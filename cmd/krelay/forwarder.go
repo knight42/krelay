@@ -274,10 +274,9 @@ func maintainHeartbeat(ctx context.Context, tc *tailcat.Client) {
 	}
 }
 
-// watchServerPod reports why the server pod is gone once it is confirmed
-// deleted or terminated; the Job never replaces it (backoffLimit 0). A broken
-// watch is not pod death: the tunnel does not depend on the apiserver. The
-// channel never fires without a Job (--server-token).
+// watchServerPod sends why the server pod is gone once it is deleted or
+// terminated; the Job never replaces it. A broken watch only logs, since the
+// tunnel does not need the apiserver. It never fires without a Job.
 func watchServerPod(ctx context.Context, sj *kube.ServerJob) <-chan string {
 	gone := make(chan string, 1)
 	if sj == nil {
