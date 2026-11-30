@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/pkg/sftp"
-	gossh "golang.org/x/crypto/ssh"
 )
 
 type copyPath struct{ node, name string }
@@ -66,14 +65,10 @@ func (o *options) runCopy(ctx context.Context, source, destination string, recur
 // withSFTP uses the existing authenticated tunnel and closes it on cancellation,
 // including while the SSH handshake or SFTP request is blocked.
 func withSFTP(ctx context.Context, conn net.Conn, run func(*sftp.Client) error) error {
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-	cc, channels, requests, err := gossh.NewClientConn(conn, "krelay-server", sshClientConfig())
+	sshClient, err := newSSHClient(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("SSH handshake: %w", err)
+		return err
 	}
-	sshClient := gossh.NewClient(cc, channels, requests)
 	defer sshClient.Close()
 	// Without concurrent writes, uploads wait one round trip per 32 KiB.
 	client, err := sftp.NewClient(sshClient, sftp.UseConcurrentWrites(true))
