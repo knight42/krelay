@@ -154,6 +154,9 @@ func (o *options) forwardMode(ctx context.Context, _ *cobra.Command, args []stri
 // Otherwise, like ssh, the command words are joined into one command line for
 // the remote shell; none opens an interactive shell.
 func (o *options) sshMode(ctx context.Context, nodeName string, command []string) error {
+	if nodeName == "" {
+		return errors.New("node name must not be empty")
+	}
 	if o.sshMux {
 		return o.runSSHMux(ctx, nodeName)
 	}
