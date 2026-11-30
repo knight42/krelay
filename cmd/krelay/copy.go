@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path"
@@ -97,6 +98,7 @@ type copyFS struct {
 	readlink func(string) (string, error)
 	symlink  func(string, string) error
 	remove   func(string) error
+	rename   func(string, string) error
 }
 
 func localCopyFS(root *os.Root) copyFS {
@@ -115,7 +117,7 @@ func localCopyFS(root *os.Root) copyFS {
 			return root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		},
 		mkdir: func(name string) error { return root.Mkdir(name, 0700) },
-		chmod: root.Chmod, readlink: root.Readlink, symlink: root.Symlink, remove: root.Remove,
+		chmod: root.Chmod, readlink: root.Readlink, symlink: root.Symlink, remove: root.Remove, rename: root.Rename,
 	}
 }
 
@@ -127,6 +129,8 @@ func remoteCopyFS(client *sftp.Client) copyFS {
 			return client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 		},
 		mkdir: client.Mkdir, chmod: client.Chmod, readlink: client.ReadLink, symlink: client.Symlink, remove: client.Remove,
+		// Plain SFTP rename may refuse an existing target; posix-rename replaces it.
+		rename: client.PosixRename,
 	}
 }
 
@@ -236,28 +240,63 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 	if input != nil {
 		defer input.Close()
 	}
-	// Unlink instead of following destination symlinks or truncating hardlinks.
-	// Exclusive creation also prevents a concurrent symlink replacement.
+	// The copy goes to a hidden temporary entry renamed over dst: a failed copy
+	// keeps the existing file, and destination links are replaced, not followed.
 	if existing, err := dstFS.lstat(dst); err == nil {
 		if existing.IsDir() {
 			return fmt.Errorf("cannot replace directory: %s", dst)
 		}
-		if err := dstFS.remove(dst); err != nil {
-			return err
-		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return dstFS.symlink(target, dst)
+	var output io.WriteCloser
+	create := func(name string) (err error) {
+		output, err = dstFS.create(name)
+		return err
 	}
-	output, err := dstFS.create(dst)
+	if info.Mode()&os.ModeSymlink != 0 {
+		create = func(name string) error { return dstFS.symlink(target, name) }
+	}
+	tmp, err := dstFS.createTemp(dst, create)
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(output, input)
-	if err := errors.Join(copyErr, output.Close()); err != nil {
+	replaced := false
+	defer func() {
+		if !replaced {
+			_ = dstFS.remove(tmp)
+		}
+	}()
+	if output != nil {
+		_, copyErr := io.Copy(output, input)
+		if err := errors.Join(copyErr, output.Close()); err != nil {
+			return err
+		}
+		if err := dstFS.chmod(tmp, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	if err := dstFS.rename(tmp, dst); err != nil {
 		return err
 	}
-	return dstFS.chmod(dst, info.Mode().Perm())
+	replaced = true
+	return nil
+}
+
+// createTemp creates a hidden entry beside dst with create, which must fail if
+// the name exists, retrying with a new random name like os.CreateTemp.
+func (fsys copyFS) createTemp(dst string, create func(name string) error) (string, error) {
+	prefix := path.Join(path.Dir(dst), "."+path.Base(dst)+".krelay-")
+	for range 10000 {
+		name := fmt.Sprintf("%s%08x", prefix, rand.Uint32())
+		err := create(name)
+		if err == nil {
+			return name, nil
+		}
+		// SFTP reports EEXIST as a generic failure, so check for the name.
+		if _, statErr := fsys.lstat(name); statErr != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("create temporary file beside %s: too many name collisions", dst)
 }
