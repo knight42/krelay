@@ -15,6 +15,8 @@ import (
 	"tailscale.com/net/socks5"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+
+	"github.com/knight42/krelay/pkg/kube"
 )
 
 func socksListenAddress(address string, args []string) (string, error) {
@@ -51,8 +53,9 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	regions := startDERPRegionResolver(ctx, http.DefaultClient, o.derpMapURL)
 	priv := key.NewNode()
 	token := o.serverToken
+	var sj *kube.ServerJob
 	if token == "" {
-		sj, err := startServer(ctx, o, priv, "")
+		sj, err = startServer(ctx, o, priv, "")
 		if err != nil {
 			return err
 		}
@@ -79,6 +82,7 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	}
 	go maintainHeartbeat(ctx, tc)
 	go monitorPath(ctx, tc, regions, false)
+	podGone := watchServerPod(ctx, sj)
 
 	ss := &socks5.Server{
 		Logf: logger.WithPrefix(log.Printf, "socks5: "),
@@ -102,8 +106,15 @@ func (o *options) runSOCKS(ctx context.Context, args []string) error {
 	defer stop()
 	fmt.Fprintf(os.Stderr, "\nSOCKS5 ready at %s\n  Proxy pod namespace: %s\n  DNS: resolved inside the cluster\n\n  curl --proxy socks5h://%s http://api.%s.svc:8080\n\nPress Ctrl-C to stop and remove the proxy pod.\n\n", ln.Addr(), o.serverNamespace, ln.Addr(), o.serverNamespace)
 	slog.Warn("UDP datagrams larger than the tunnel MTU are dropped", slog.Int("maxPayload", tailcat.MaxUDPPayload))
-	if err := ss.Serve(ln); err != nil && ctx.Err() == nil {
-		return fmt.Errorf("serve SOCKS5: %w", err)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- ss.Serve(ln) }()
+	select {
+	case reason := <-podGone:
+		return fmt.Errorf("krelay-server pod %s %s", sj.PodName, reason)
+	case err := <-serveErr:
+		if err != nil && ctx.Err() == nil {
+			return fmt.Errorf("serve SOCKS5: %w", err)
+		}
+		return nil
 	}
-	return nil
 }
