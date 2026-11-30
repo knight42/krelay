@@ -5,86 +5,17 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"strings"
 
 	"github.com/spf13/pflag"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes"
 
-	"github.com/knight42/krelay/pkg/protocol"
-	"github.com/knight42/krelay/pkg/remoteaddr"
+	"github.com/knight42/krelay/pkg/resolve"
 )
 
 func copyBuffer(b []byte) []byte {
 	c := make([]byte, len(b))
 	copy(c, b)
 	return c
-}
-
-func addrGetterForObject(obj runtime.Object, cs kubernetes.Interface, ns string) (remoteaddr.Getter, error) {
-	switch actual := obj.(type) {
-	case *corev1.Pod:
-		addr, err := protocol.AddrFromIP(actual.Status.PodIP)
-		if err != nil {
-			return nil, err
-		}
-		return remoteaddr.NewStaticAddr(addr), nil
-
-	case *corev1.Service:
-		if actual.Spec.Type == corev1.ServiceTypeExternalName {
-			addr := protocol.AddrFromHost(actual.Spec.ExternalName)
-			return remoteaddr.NewStaticAddr(addr), nil
-		}
-		if actual.Spec.ClusterIP != corev1.ClusterIPNone {
-			addr, err := protocol.AddrFromIP(actual.Spec.ClusterIP)
-			if err != nil {
-				return nil, err
-			}
-			return remoteaddr.NewStaticAddr(addr), nil
-		}
-
-		if len(actual.Spec.Selector) == 0 {
-			return nil, fmt.Errorf("service selector is empty")
-		}
-
-		selector := labels.SelectorFromSet(actual.Spec.Selector)
-		return remoteaddr.NewDynamicAddr(cs, ns, selector.String())
-
-	case *appsv1.ReplicaSet:
-		selector, err := metav1.LabelSelectorAsSelector(actual.Spec.Selector)
-		if err != nil {
-			return nil, err
-		}
-		return remoteaddr.NewDynamicAddr(cs, ns, selector.String())
-
-	case *appsv1.Deployment:
-		selector, err := metav1.LabelSelectorAsSelector(actual.Spec.Selector)
-		if err != nil {
-			return nil, err
-		}
-		return remoteaddr.NewDynamicAddr(cs, ns, selector.String())
-
-	case *appsv1.StatefulSet:
-		selector, err := metav1.LabelSelectorAsSelector(actual.Spec.Selector)
-		if err != nil {
-			return nil, err
-		}
-		return remoteaddr.NewDynamicAddr(cs, ns, selector.String())
-
-	case *appsv1.DaemonSet:
-		selector, err := metav1.LabelSelectorAsSelector(actual.Spec.Selector)
-		if err != nil {
-			return nil, err
-		}
-		return remoteaddr.NewDynamicAddr(cs, ns, selector.String())
-	}
-
-	return nil, fmt.Errorf("unknown object: %T", obj)
 }
 
 func validateFields(fields []string) error {
@@ -97,13 +28,8 @@ func validateFields(fields []string) error {
 		return fmt.Errorf("unknown resource: %q", fields[0])
 	}
 
-	if resourceParts[0] == "ip" {
-		isInvalid := net.ParseIP(resourceParts[1]) == nil
-		if isInvalid {
-			return fmt.Errorf("invalid IP address: %q", resourceParts[1])
-		}
-	}
-	return nil
+	_, _, err := resolve.StaticAddr(fields[0])
+	return err
 }
 
 type target struct {

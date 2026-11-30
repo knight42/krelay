@@ -20,7 +20,7 @@ Two binaries cooperate over a single Kubernetes port-forward stream: **client** 
 
 - Wire protocol shared by both binaries: `pkg/protocol`. Server-only proxy loops: `cmd/server/proxy.go`
 - Client relay streams (stream pair, handshake, heartbeats): `pkg/tunnel`
-- Destination resolution (static / dynamic pod watch): `pkg/remoteaddr`
+- Target resolution (`TYPE/NAME` → address source + declared ports): `pkg/resolve`. Address sources (static / dynamic pod watch): `pkg/remoteaddr`
 - Port parsing: `pkg/ports`
 - Server `batch/v1.Job` lifecycle and SPDY/websocket dialer: `pkg/kube`
 
