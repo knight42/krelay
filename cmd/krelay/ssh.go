@@ -174,25 +174,38 @@ func sshClientConfig() *gossh.ClientConfig {
 	}
 }
 
+// newSSHClient performs the SSH handshake over conn and returns a client that
+// owns conn; the caller must Close it. Until then, canceling ctx (SIGINT,
+// SIGTERM) closes conn: the only way to interrupt the handshake and session
+// calls, which all block on conn I/O.
+func newSSHClient(ctx context.Context, conn net.Conn) (*gossh.Client, error) {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	cc, chans, reqs, err := gossh.NewClientConn(conn, "krelay-server", sshClientConfig())
+	if err != nil {
+		stop()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("SSH handshake canceled: %w", ctxErr)
+		}
+		return nil, fmt.Errorf("SSH handshake: %w", err)
+	}
+	client := gossh.NewClient(cc, chans, reqs)
+	go func() {
+		_ = client.Wait()
+		stop()
+	}()
+	return client, nil
+}
+
 // runSSHExec runs one command on the node over an established SSH transport,
 // keeping stdout and stderr separate and reporting the remote exit status as
 // an exitCodeError. No PTY is allocated, mirroring `ssh HOST COMMAND`.
-// Canceling ctx (Ctrl-C, SIGTERM) closes the transport, which is the only way
-// to interrupt the handshake and sess.Run below — both block on conn I/O —
-// and yields a non-zero exit.
+// Canceling ctx (Ctrl-C, SIGTERM) interrupts sess.Run by closing the
+// transport and yields a non-zero exit.
 func runSSHExec(ctx context.Context, conn net.Conn, command string, stdin io.Reader, stdout, stderr io.Writer) error {
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-
-	cc, chans, reqs, err := gossh.NewClientConn(conn, "krelay-server", sshClientConfig())
+	client, err := newSSHClient(ctx, conn)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("SSH handshake canceled: %w", ctxErr)
-		}
-		return fmt.Errorf("SSH handshake: %w", err)
+		return err
 	}
-	client := gossh.NewClient(cc, chans, reqs)
 	defer client.Close()
 
 	sess, err := client.NewSession()
@@ -234,13 +247,10 @@ func runSSHExec(ctx context.Context, conn net.Conn, command string, stdin io.Rea
 // runSSHShell opens an interactive shell on the node using an in-process SSH
 // client over the given connection.
 func runSSHShell(ctx context.Context, conn net.Conn) error {
-	defer conn.Close()
-
-	cc, chans, reqs, err := gossh.NewClientConn(conn, "krelay-server", sshClientConfig())
+	client, err := newSSHClient(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("SSH handshake: %w", err)
+		return err
 	}
-	client := gossh.NewClient(cc, chans, reqs)
 	defer client.Close()
 
 	sess, err := client.NewSession()
