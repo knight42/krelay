@@ -8,12 +8,11 @@ import (
 	"strconv"
 	"time"
 
-	"k8s.io/streaming/pkg/httpstream"
-
 	"github.com/knight42/krelay/pkg/ports"
 	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
 	"github.com/knight42/krelay/pkg/slogutil"
+	"github.com/knight42/krelay/pkg/tunnel"
 )
 
 // udpSessionQueueLen bounds the datagrams queued for one UDP session. It mainly
@@ -55,7 +54,7 @@ func (p *portForwarder) listen() error {
 	return nil
 }
 
-func (p *portForwarder) run(streamConn httpstream.Connection) {
+func (p *portForwarder) run(t *tunnel.Tunnel) {
 	switch {
 	case p.tcpListener != nil:
 		lis := p.tcpListener
@@ -72,7 +71,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 
 		for {
 			select {
-			case <-streamConn.CloseChan():
+			case <-t.Done():
 				return
 			default:
 			}
@@ -89,7 +88,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 				l.Error("Fail to get remote address", slogutil.Error(err))
 				continue
 			}
-			go handleTCPConn(c, streamConn, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
+			go handleTCPConn(c, t, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
 		}
 
 	case p.udpListener != nil:
@@ -114,7 +113,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 		buf := make([]byte, protocol.MaxUDPFrameLen)
 		for {
 			select {
-			case <-streamConn.CloseChan():
+			case <-t.Done():
 				return
 			default:
 			}
@@ -147,7 +146,7 @@ func (p *portForwarder) run(streamConn httpstream.Connection) {
 						slog.String("key", key),
 					)
 				}
-				go handleUDPConn(udpConn, cliAddr, dataCh, untrack, streamConn, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
+				go handleUDPConn(udpConn, cliAddr, dataCh, untrack, t, protocol.AddrPortFrom(remoteAddr, p.ports.RemotePort))
 			}
 			// This loop serves every client of the port, so it never waits on one
 			// session: a datagram for a session that is still connecting, has

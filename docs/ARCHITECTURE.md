@@ -49,4 +49,5 @@ For workloads (Deployment / StatefulSet / ReplicaSet / DaemonSet), the dynamic w
 - `pkg/remoteaddr` — `Getter` interface; `static.go` for fixed IP/host, `dynamic.go` for pod-selector watches.
 - `pkg/ports` — parses `8080:http`, `:53@udp`, etc. Uses the target object to resolve named ports and infer protocol.
 - `pkg/protocol` — the wire protocol, the only package both binaries import: header, ack, `Addr`/`AddrPort`, UDP framing, `ServerPort`. Changing it can break clients and servers from other releases.
+- `pkg/tunnel` — client side of a relay stream: opens the port-forward stream pair, does the header/ack handshake, sends heartbeats, and releases the pair on `Close`.
 - `pkg/slogutil` — log attribute helpers and keys.

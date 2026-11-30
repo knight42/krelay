@@ -19,6 +19,7 @@ Go 1.26. Release via GoReleaser + Krew (`.goreleaser.yaml`, `.krew.yaml`). Each 
 Two binaries cooperate over a single Kubernetes port-forward stream: **client** (`cmd/client`) runs locally, **server** (`cmd/server`) runs as a pod the client creates/deletes in the user's cluster. Each local connection becomes a multiplexed stream framed with a custom header (`pkg/protocol/header.go`) that tells the server the real destination.
 
 - Wire protocol shared by both binaries: `pkg/protocol`. Server-only proxy loops: `cmd/server/proxy.go`
+- Client relay streams (stream pair, handshake, heartbeats): `pkg/tunnel`
 - Destination resolution (static / dynamic pod watch): `pkg/remoteaddr`
 - Port parsing: `pkg/ports`
 - Server `batch/v1.Job` lifecycle and SPDY/websocket dialer: `pkg/kube`
@@ -32,6 +33,6 @@ Every new user-facing feature must include corresponding e2e tests in `test/e2e/
 - SPDY-over-websocket is tried first; set `KUBECTL_PORT_FORWARD_WEBSOCKETS=false` to force plain SPDY.
 - Register cobra flags with `cmd.Flags()`, not `cmd.LocalFlags()`. `LocalFlags()` returns a computed set that doesn't participate in parsing.
 - When using atomics for connection tracking, update `lastActivity` **before** decrementing `activeConns` in disconnect paths — otherwise a monitor goroutine can see zero connections with a stale timestamp and shut down prematurely.
-- `createStream()` spawns a goroutine that sends on an unbuffered `errCh`. Callers that don't otherwise consume `errCh` must drain it in a goroutine (and check the received error — errcheck flags a bare `<-errCh`) to avoid leaking that goroutine.
+- Every `tunnel.Stream` from `Dial` must be `Close`d. Closing resets the data stream; an open stream that is no longer read stalls other streams on the same spdystream frame worker.
 - `RunServerJob` must clean up the Job on every error path after `Jobs().Create()` — the caller never gets a `ServerJob` handle to call `Close()` on if setup fails, and `ttlSecondsAfterFinished` only applies to finished Jobs (not stuck-Pending ones).
 - E2e tests with a local server image require `imagePullPolicy: IfNotPresent` in the pod patch; the code defaults to `Always` which fails for images not in a registry. Set `KRELAY_SERVER_IMAGE` and use `serverPodPatchWithArgs()` in test helpers.

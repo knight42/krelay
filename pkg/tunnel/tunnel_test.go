@@ -1,4 +1,4 @@
-package main
+package tunnel
 
 import (
 	"errors"
@@ -63,30 +63,30 @@ func (s *errorStream) Write([]byte) (int, error) {
 	return 0, errors.New("broken pipe")
 }
 
-func TestSendHeartbeats_CloseChan(t *testing.T) {
+func TestKeepAlive_CloseChan(t *testing.T) {
 	conn := newFakeConn()
 	close(conn.closeCh)
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeats(conn, 10*time.Millisecond)
+		New(conn).KeepAlive(10 * time.Millisecond)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("sendHeartbeats did not return after CloseChan was closed")
+		t.Fatal("KeepAlive did not return after CloseChan was closed")
 	}
 	assert.Equal(t, int32(0), conn.createCount.Load())
 }
 
-func TestSendHeartbeats_SendsHeartbeats(t *testing.T) {
+func TestKeepAlive_SendsHeartbeats(t *testing.T) {
 	conn := newFakeConn()
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeats(conn, 10*time.Millisecond)
+		New(conn).KeepAlive(10 * time.Millisecond)
 		close(done)
 	}()
 
@@ -94,41 +94,41 @@ func TestSendHeartbeats_SendsHeartbeats(t *testing.T) {
 	close(conn.closeCh)
 	<-done
 
-	// createStream is called twice per heartbeat (error stream + data stream)
+	// Each heartbeat creates two streams (error stream + data stream)
 	count := conn.createCount.Load()
 	assert.GreaterOrEqual(t, count, int32(4), "expected at least 2 heartbeats (4 streams), got %d streams", count)
 }
 
-func TestSendHeartbeats_CreateStreamError(t *testing.T) {
+func TestKeepAlive_CreateStreamError(t *testing.T) {
 	conn := newFakeConn()
 	conn.createErr = errors.New("connection refused")
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeats(conn, 10*time.Millisecond)
+		New(conn).KeepAlive(10 * time.Millisecond)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("sendHeartbeats did not return after CreateStream error")
+		t.Fatal("KeepAlive did not return after CreateStream error")
 	}
 }
 
-func TestSendHeartbeats_WriteError(t *testing.T) {
+func TestKeepAlive_WriteError(t *testing.T) {
 	conn := newFakeConn()
 	conn.createWriteErr = true
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeats(conn, 10*time.Millisecond)
+		New(conn).KeepAlive(10 * time.Millisecond)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("sendHeartbeats did not return after write error")
+		t.Fatal("KeepAlive did not return after write error")
 	}
 }
