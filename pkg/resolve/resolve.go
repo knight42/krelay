@@ -22,15 +22,15 @@ import (
 
 // Target resolves resource, which is "ip/ADDR", "host/NAME" or the TYPE/NAME
 // of a Kubernetes object in namespace. It returns where the traffic for
-// resource goes and the ports the object declares, or nil ports for ip/ and
+// resource goes and the ports the object declares, or no ports for ip/ and
 // host/.
-func Target(kf *kube.Flags, cs kubernetes.Interface, namespace, resource string) (remoteaddr.Getter, *ports.Declared, error) {
+func Target(kf *kube.Flags, cs kubernetes.Interface, namespace, resource string) (remoteaddr.Getter, ports.Declared, error) {
 	addr, ok, err := StaticAddr(resource)
 	if err != nil {
-		return nil, nil, err
+		return nil, ports.Declared{}, err
 	}
 	if ok {
-		return remoteaddr.NewStaticAddr(addr), nil, nil
+		return remoteaddr.NewStaticAddr(addr), ports.Declared{}, nil
 	}
 
 	obj, err := kf.ToResourceBuilder().
@@ -39,15 +39,15 @@ func Target(kf *kube.Flags, cs kubernetes.Interface, namespace, resource string)
 		ResourceNames("pods", resource).
 		Do().Object()
 	if err != nil {
-		return nil, nil, err
+		return nil, ports.Declared{}, err
 	}
 	getter, err := addrGetter(obj, cs, namespace)
 	if err != nil {
-		return nil, nil, err
+		return nil, ports.Declared{}, err
 	}
 	declared, err := declaredPorts(obj)
 	if err != nil {
-		return nil, nil, err
+		return nil, ports.Declared{}, err
 	}
 	return getter, declared, nil
 }
@@ -112,7 +112,7 @@ func serviceAddrGetter(svc *corev1.Service, cs kubernetes.Interface, ns string) 
 	return remoteaddr.NewDynamicAddr(cs, ns, labels.SelectorFromSet(svc.Spec.Selector).String())
 }
 
-func declaredPorts(obj runtime.Object) (*ports.Declared, error) {
+func declaredPorts(obj runtime.Object) (ports.Declared, error) {
 	switch o := obj.(type) {
 	case *corev1.Pod:
 		return podSpecPorts(&o.Spec), nil
@@ -126,7 +126,7 @@ func declaredPorts(obj runtime.Object) (*ports.Declared, error) {
 
 	_, spec, err := workload(obj)
 	if err != nil {
-		return nil, err
+		return ports.Declared{}, err
 	}
 	return podSpecPorts(spec), nil
 }
@@ -146,7 +146,7 @@ func workload(obj runtime.Object) (*metav1.LabelSelector, *corev1.PodSpec, error
 	return nil, nil, fmt.Errorf("unknown object: %T", obj)
 }
 
-func podSpecPorts(spec *corev1.PodSpec) *ports.Declared {
+func podSpecPorts(spec *corev1.PodSpec) ports.Declared {
 	d := newDeclared()
 	for _, ct := range spec.Containers {
 		for _, port := range ct.Ports {
@@ -156,14 +156,14 @@ func podSpecPorts(spec *corev1.PodSpec) *ports.Declared {
 	return d
 }
 
-func newDeclared() *ports.Declared {
-	return &ports.Declared{
+func newDeclared() ports.Declared {
+	return ports.Declared{
 		Names:     map[string]ports.NamedPort{},
 		Protocols: map[uint16][]string{},
 	}
 }
 
-func addPort(d *ports.Declared, name string, port int32, proto corev1.Protocol) {
+func addPort(d ports.Declared, name string, port int32, proto corev1.Protocol) {
 	po := uint16(port)
 	p := strings.ToLower(string(proto))
 	d.Names[name] = ports.NamedPort{Port: po, Protocol: p}

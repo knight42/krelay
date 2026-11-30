@@ -19,9 +19,8 @@ type NamedPort struct {
 }
 
 // Parse parses port arguments such as "8080:http@tcp". A remote port may be
-// a name, and a missing protocol is inferred, from the ports in declared, which
-// is nil for a target that declares none.
-func Parse(args []string, declared *Declared) ([]PortPair, error) {
+// a name in declared, and a missing protocol is inferred from declared.
+func Parse(args []string, declared Declared) ([]PortPair, error) {
 	ret := make([]PortPair, 0, len(args))
 	for _, arg := range args {
 		var (
@@ -63,9 +62,6 @@ func Parse(args []string, declared *Declared) ([]PortPair, error) {
 		// determine the remote port and protocol
 		remotePort, err := parsePort(remoteStr)
 		if err != nil {
-			if declared == nil {
-				return nil, err
-			}
 			// assume it's a name of port
 			port, ok := declared.Names[remoteStr]
 			if !ok {
@@ -77,7 +73,7 @@ func Parse(args []string, declared *Declared) ([]PortPair, error) {
 			}
 		} else {
 			portPair.RemotePort = remotePort
-			if !enforceProtocol && declared != nil {
+			if !enforceProtocol {
 				if protos, ok := declared.Protocols[remotePort]; ok {
 					if len(protos) > 1 {
 						return nil, fmt.Errorf("ambiguous protocol of port: %d: %v", remotePort, protos)

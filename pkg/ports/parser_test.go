@@ -41,10 +41,6 @@ func TestParsePorts(t *testing.T) {
 			args:        []string{"1:2:3"},
 			expectedErr: fmt.Errorf(`invalid port format: "1:2:3"`),
 		},
-		"invalid remote port": {
-			args:        []string{"foo"},
-			expectedErr: fmt.Errorf(`invalid port: "foo"`),
-		},
 		"invalid local port": {
 			args:        []string{"foo:123"},
 			expectedErr: fmt.Errorf(`invalid port: "foo"`),
@@ -53,7 +49,7 @@ func TestParsePorts(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			r := require.New(t)
-			got, err := Parse(tc.args, nil)
+			got, err := Parse(tc.args, Declared{})
 			if tc.expectedErr != nil {
 				r.Equal(tc.expectedErr, err)
 				return

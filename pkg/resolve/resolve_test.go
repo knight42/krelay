@@ -15,7 +15,7 @@ import (
 func TestPodSpecPorts(t *testing.T) {
 	testCases := map[string]struct {
 		podSpec  corev1.PodSpec
-		expected *ports.Declared
+		expected ports.Declared
 	}{
 		"no ports": {
 			podSpec: corev1.PodSpec{
@@ -30,7 +30,7 @@ func TestPodSpecPorts(t *testing.T) {
 					},
 				},
 			},
-			expected: &ports.Declared{
+			expected: ports.Declared{
 				Names:     map[string]ports.NamedPort{},
 				Protocols: map[uint16][]string{},
 			},
@@ -63,7 +63,7 @@ func TestPodSpecPorts(t *testing.T) {
 					},
 				},
 			},
-			expected: &ports.Declared{
+			expected: ports.Declared{
 				Names: map[string]ports.NamedPort{
 					"tcp-dns": {
 						Port:     53,
@@ -97,7 +97,7 @@ func TestPodSpecPorts(t *testing.T) {
 func TestDeclaredPorts(t *testing.T) {
 	testCases := map[string]struct {
 		obj      runtime.Object
-		expected *ports.Declared
+		expected ports.Declared
 	}{
 		"service": {
 			obj: &corev1.Service{
@@ -116,7 +116,7 @@ func TestDeclaredPorts(t *testing.T) {
 					},
 				},
 			},
-			expected: &ports.Declared{
+			expected: ports.Declared{
 				Names: map[string]ports.NamedPort{
 					"tcp-dns": {
 						Port:     53,
@@ -166,7 +166,7 @@ func TestDeclaredPorts(t *testing.T) {
 					},
 				},
 			},
-			expected: &ports.Declared{
+			expected: ports.Declared{
 				Names: map[string]ports.NamedPort{
 					"tcp-dns": {
 						Port:     53,
