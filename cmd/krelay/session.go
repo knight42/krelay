@@ -75,7 +75,7 @@ func (o *options) startTunnelSession(ctx context.Context, nodeName string, quiet
 			sj.Close()
 			return nil, fmt.Errorf("read connection token from pod logs: %w", err)
 		}
-		slog.Debug("Got connection token", slog.String("token", token))
+		slog.Debug("Got connection token")
 	}
 
 	tcLogf := logger.Discard
