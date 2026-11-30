@@ -314,8 +314,7 @@ func newCommand(name string) *cobra.Command {
 	o := options{
 		standalone: filepath.Base(name) == "krelay",
 		cf:         genericclioptions.NewConfigFlags(true),
-		// Set here, not only by the flag: krelay port-forward and socks send
-		// the DERP map to the server without accepting --derp-map-url.
+		// krelay port-forward and socks send the DERP map without --derp-map-url.
 		derpMapURL: tailcat.DefaultDERPMapURL,
 	}
 
@@ -409,10 +408,9 @@ SSH mode (ssh/NODE [-- COMMAND]):
 	return &c
 }
 
-// addFlags defines every flag once, on the flag set of the commands that
-// accept it: global flags apply to all commands, forward flags to port
-// forwarding, and ssh flags to SSH sessions (ssh and cp). The plugin passes
-// its single flag set for all three.
+// addFlags defines each flag once: global flags for every command, forward
+// flags for port forwarding, ssh flags for ssh and cp. The plugin passes one
+// flag set for all three.
 func (o *options) addFlags(global, forward, ssh *pflag.FlagSet) {
 	global.StringVar(o.cf.KubeConfig, "kubeconfig", *o.cf.KubeConfig, "Path to the kubeconfig file to use for CLI requests.")
 	global.StringVarP(o.cf.Namespace, "namespace", "n", *o.cf.Namespace, "If present, the namespace scope for this CLI request.")

@@ -79,13 +79,10 @@ func muxID(parts ...string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// muxDaemonArgs reconstructs the daemon's command line by forwarding every
-// flag the user explicitly set that the daemon's command accepts: any plugin
-// flag, or krelay's global and SSH flags as defined by addFlags, which keeps
-// cp's own flags out of daemon startup. Unset flags need no forwarding
-// because the daemon is the same binary with the same defaults. All current
-// flags are single-valued (Value.String() would collapse a repeatable flag
-// to its last value).
+// muxDaemonArgs builds the daemon's command line from the flags the user set
+// that the daemon's ssh command accepts, which keeps cp's own flags out. Unset
+// flags have the same defaults in the daemon. Value.String() would collapse a
+// repeatable flag, but all flags are single-valued.
 func muxDaemonArgs(nodeName string, flags *pflag.FlagSet, standalone bool) []string {
 	args := []string{"--ssh-mux", "ssh/" + nodeName}
 	allowed := flags
