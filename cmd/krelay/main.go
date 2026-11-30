@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,7 @@ type options struct {
 	standalone bool
 	cf         *genericclioptions.ConfigFlags
 
+	printVersion     bool
 	address          string
 	targetsFile      string
 	serverImage      string
@@ -126,30 +128,49 @@ func startServer(ctx context.Context, o *options, priv key.NodePrivate, nodeName
 	})
 }
 
-func (o *options) run(ctx context.Context, args []string) error {
+// pluginMode parses the kubectl plugin's flat syntax: `socks [PORT]`,
+// `ssh/NODE [-- COMMAND]`, or port forwarding.
+func (o *options) pluginMode(ctx context.Context, cmd *cobra.Command, args []string) error {
 	if len(args) > 0 && args[0] == "socks" {
-		return o.runSOCKS(ctx, args[1:])
+		return o.socksMode(ctx, cmd, args[1:])
 	}
+	if len(args) > 0 {
+		if nodeName, ok := parseSSHTarget(args[0]); ok {
+			return o.sshMode(ctx, nodeName, args[1:])
+		}
+	}
+	return o.forwardMode(ctx, cmd, args)
+}
 
+func (o *options) forwardMode(ctx context.Context, _ *cobra.Command, args []string) error {
 	namespace, _, err := o.cf.ToRawKubeConfigLoader().Namespace()
 	if err != nil {
 		return fmt.Errorf("get namespace: %w", err)
 	}
-
-	// SSH mode: `kubectl relay ssh/NODE [-- COMMAND]`
-	if len(args) >= 1 {
-		nodeName, isSSH := parseSSHTarget(args[0])
-		if isSSH {
-			if o.sshMux {
-				return o.runSSHMux(ctx, nodeName)
-			}
-			// Like ssh, the remaining arguments are joined into one command
-			// line for the remote shell; none means an interactive shell.
-			return o.runSSH(ctx, nodeName, strings.Join(args[1:], " "))
-		}
-	}
-
 	return o.runPortForward(ctx, args, namespace)
+}
+
+// sshMode serves nodeName as the mux daemon when re-executed with --ssh-mux.
+// Otherwise, like ssh, the command words are joined into one command line for
+// the remote shell; none opens an interactive shell.
+func (o *options) sshMode(ctx context.Context, nodeName string, command []string) error {
+	if nodeName == "" {
+		return errors.New("node name must not be empty")
+	}
+	if o.sshMux {
+		return o.runSSHMux(ctx, nodeName)
+	}
+	return o.runSSH(ctx, nodeName, strings.Join(command, " "))
+}
+
+func (o *options) socksMode(ctx context.Context, cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("namespace") {
+		return errors.New("-n/--namespace does not apply to SOCKS mode; use --server.namespace for the proxy pod namespace")
+	}
+	if cmd.Flags().Changed("file") {
+		return errors.New("-f/--file cannot be combined with SOCKS mode")
+	}
+	return o.runSOCKS(ctx, args)
 }
 
 func (o *options) runPortForward(ctx context.Context, args []string, namespace string) error {
@@ -296,9 +317,9 @@ func newCommand(name string) *cobra.Command {
 	o := options{
 		standalone: filepath.Base(name) == "krelay",
 		cf:         genericclioptions.NewConfigFlags(true),
+		// krelay port-forward and socks send the DERP map without --derp-map-url.
+		derpMapURL: tailcat.DefaultDERPMapURL,
 	}
-	printVersion := false
-	recursive := false
 
 	c := cobra.Command{
 		Use: fmt.Sprintf("%s TYPE/NAME [options] [LOCAL_PORT:]REMOTE_PORT [...[LOCAL_PORT_N:]REMOTE_PORT_N]", displayName(name)),
@@ -325,131 +346,120 @@ SSH mode (ssh/NODE [-- COMMAND]):
   background mux daemon (à la ssh ControlMaster), so repeated commands
   skip pod creation and tunnel setup. The daemon exits and deletes the
   pod after --control-persist without sessions.`,
-		Example: example(displayName(name)),
-		Args:    cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if printVersion {
-				err := json.MarshalWrite(cmd.OutOrStdout(), struct {
-					Version   string
-					Commit    string
-					BuildDate string
-				}{version, commit, date})
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout())
-				return err
-			}
-			if len(args) > 0 && args[0] == "socks" && (!o.standalone || cmd.Name() == "socks") {
-				if cmd.Flags().Changed("namespace") {
-					return errors.New("-n/--namespace does not apply to SOCKS mode; use --server.namespace for the proxy pod namespace")
-				}
-				if cmd.Flags().Changed("file") {
-					return errors.New("-f/--file cannot be combined with SOCKS mode")
-				}
-			}
-			o.flags = cmd.Flags()
-			slog.SetLogLoggerLevel(logLevel(o.verbosity))
-			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer cancel()
-			if o.standalone && cmd.Name() == "cp" {
-				return o.runCopy(ctx, args[0], args[1], recursive)
-			}
-			if o.standalone && cmd.Name() == "port-forward" {
-				namespace, _, err := o.cf.ToRawKubeConfigLoader().Namespace()
-				if err != nil {
-					return fmt.Errorf("get namespace: %w", err)
-				}
-				return o.runPortForward(ctx, args, namespace)
-			}
-			return o.run(ctx, args)
-		},
+		Example:      example(displayName(name)),
+		Args:         cobra.ArbitraryArgs,
+		RunE:         o.runE(o.pluginMode),
 		SilenceUsage: true,
 	}
+	if !o.standalone {
+		flags := c.Flags()
+		flags.SortFlags = false
+		o.addFlags(flags, flags, flags)
+		return &c
+	}
 
-	flags := c.Flags()
-	if o.standalone {
-		flags = c.PersistentFlags()
-	}
-	flags.SortFlags = false
-	flags.StringVar(o.cf.KubeConfig, "kubeconfig", *o.cf.KubeConfig, "Path to the kubeconfig file to use for CLI requests.")
-	flags.StringVarP(o.cf.Namespace, "namespace", "n", *o.cf.Namespace, "If present, the namespace scope for this CLI request.")
-	flags.StringVar(o.cf.Context, "context", *o.cf.Context, "The name of the kubeconfig context to use.")
-	flags.StringVar(o.cf.ClusterName, "cluster", *o.cf.ClusterName, "The name of the kubeconfig cluster to use.")
-	flags.BoolVarP(&printVersion, "version", "V", false, "Print version info and exit.")
-	flags.StringVarP(&o.address, "address", "l", "127.0.0.1", "Address to listen on. Only accepts IP addresses as a value.")
-	if !o.standalone {
-		flags.StringVarP(&o.targetsFile, "file", "f", "", "Forward to the targets specified in the given file, with one target per line. \"-\" reads from stdin.")
-	}
-	flags.StringVar(&o.serverImage, "server.image", "ghcr.io/knight42/krelay-server:v2", "The krelay-server image to use.")
-	flags.StringVar(&o.serverPullPolicy, "server.pull-policy", "IfNotPresent", "Image pull policy of the krelay-server pod.")
-	flags.StringVar(&o.serverNamespace, "server.namespace", "default", "Namespace to create the krelay-server Job in.")
-	if !o.standalone {
-		flags.StringVar(&o.derpMapURL, "derp-map-url", tailcat.DefaultDERPMapURL, "URL of the DERP map used to bootstrap the tunnel. Point this at your own DERP deployment to avoid third-party relays. A file:// URL is read locally and its contents are sent to the server pod.")
-	}
-	flags.StringVar(&o.serverToken, "server-token", "", "Connect to an existing krelay-server using this token instead of creating one.")
-	_ = flags.MarkHidden("server-token")
-	if !o.standalone {
-		flags.DurationVar(&o.controlPersist, "control-persist", 10*time.Minute, "In SSH mode, how long the background mux daemon keeps the server pod and tunnel alive after the last session. 0 gives each invocation its own short-lived server instead.")
-	}
-	flags.BoolVar(&o.sshMux, "ssh-mux", false, "Run as the SSH mux daemon (internal).")
-	_ = flags.MarkHidden("ssh-mux")
-	flags.IntVarP(&o.verbosity, "v", "v", 3, "Number for the log level verbosity. The bigger the more verbose.")
-
-	if o.standalone {
-		run := c.RunE
-		c.Use = "krelay COMMAND"
-		c.Long = "Forward ports, SSH into cluster nodes, copy files, or run a SOCKS5 proxy over an encrypted tunnel."
-		c.Example = `  krelay port-forward svc/nginx 8080:80
+	c.Use = "krelay COMMAND"
+	c.Long = "Forward ports, SSH into cluster nodes, copy files, or run a SOCKS5 proxy over an encrypted tunnel."
+	c.Example = `  krelay port-forward svc/nginx 8080:80
   krelay ssh my-node-01
   krelay ssh my-node-01 -- journalctl -u kubelet -n 50
   krelay socks 1080`
-		c.Args = cobra.NoArgs
-		c.RunE = func(cmd *cobra.Command, args []string) error {
-			if printVersion {
-				return run(cmd, args)
-			}
-			return cmd.Help()
+	c.Args = cobra.NoArgs
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if o.printVersion {
+			return writeVersion(cmd.OutOrStdout())
 		}
-		for _, mode := range []string{"port-forward", "ssh", "socks", "cp"} {
-			child := &cobra.Command{}
-			switch mode {
-			case "port-forward":
-				child.Use = "port-forward TYPE/NAME [LOCAL_PORT:]REMOTE_PORT [...]"
-				child.Short = "Forward local TCP/UDP ports into the cluster"
-				child.Flags().StringVarP(&o.targetsFile, "file", "f", "", "Forward to targets in a file; '-' reads stdin.")
-			case "ssh":
-				child.Use = "ssh NODE [-- COMMAND]"
-				child.Short = "Open a node shell or execute a command"
-				child.Args = cobra.MinimumNArgs(1)
-			case "cp":
-				child.Use = "cp [-r] SOURCE DESTINATION"
-				child.Short = "Copy files between this machine and a cluster node"
-				child.Long = "Copy files or directories over SSH. Exactly one path must use NODE:PATH.\nAn existing destination directory receives the source basename. Requires an SFTP-capable krelay-server image."
-				child.Example = "  krelay cp ./file node:/tmp/file\n  krelay cp node:/tmp/file ./file\n  krelay cp -r ./dir node:/tmp/"
-				child.Args = cobra.ExactArgs(2)
-				child.Flags().BoolVarP(&recursive, "recursive", "r", false, "Copy directories recursively.")
-			case "socks":
-				child.Use = "socks [PORT]"
-				child.Short = "Run a local SOCKS5 proxy"
-			}
-			if mode == "ssh" || mode == "cp" {
-				child.Flags().DurationVar(&o.controlPersist, "control-persist", 10*time.Minute, "How long the SSH mux daemon keeps the server pod and tunnel alive after the last session. 0 disables sharing.")
-				child.Flags().StringVar(&o.derpMapURL, "derp-map-url", tailcat.DefaultDERPMapURL, "DERP map URL for the SSH tunnel; also accepts file:// URLs.")
-			}
-			child.RunE = func(cmd *cobra.Command, args []string) error {
-				switch mode {
-				case "ssh":
-					args = append([]string{"ssh/" + args[0]}, args[1:]...)
-				case "socks":
-					args = append([]string{"socks"}, args...)
-				}
-				return run(cmd, args)
-			}
-			c.AddCommand(child)
-		}
+		return cmd.Help()
 	}
+	forwardCmd := &cobra.Command{
+		Use:   "port-forward TYPE/NAME [LOCAL_PORT:]REMOTE_PORT [...]",
+		Short: "Forward local TCP/UDP ports into the cluster",
+		RunE:  o.runE(o.forwardMode),
+	}
+	sshCmd := &cobra.Command{
+		Use:   "ssh NODE [-- COMMAND]",
+		Short: "Open a node shell or execute a command",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: o.runE(func(ctx context.Context, _ *cobra.Command, args []string) error {
+			return o.sshMode(ctx, args[0], args[1:])
+		}),
+	}
+	socksCmd := &cobra.Command{
+		Use:   "socks [PORT]",
+		Short: "Run a local SOCKS5 proxy",
+		RunE:  o.runE(o.socksMode),
+	}
+	recursive := false
+	cpCmd := &cobra.Command{
+		Use:     "cp [-r] SOURCE DESTINATION",
+		Short:   "Copy files between this machine and a cluster node",
+		Long:    "Copy files or directories over SSH. Exactly one path must use NODE:PATH.\nAn existing destination directory receives the source basename. Requires an SFTP-capable krelay-server image.",
+		Example: "  krelay cp ./file node:/tmp/file\n  krelay cp node:/tmp/file ./file\n  krelay cp -r ./dir node:/tmp/",
+		Args:    cobra.ExactArgs(2),
+		RunE: o.runE(func(ctx context.Context, _ *cobra.Command, args []string) error {
+			return o.runCopy(ctx, args[0], args[1], recursive)
+		}),
+	}
+	cpCmd.Flags().BoolVarP(&recursive, "recursive", "r", false, "Copy directories recursively.")
+
+	sshFlags := pflag.NewFlagSet("ssh", pflag.ContinueOnError)
+	c.PersistentFlags().SortFlags = false
+	o.addFlags(c.PersistentFlags(), forwardCmd.Flags(), sshFlags)
+	sshCmd.Flags().AddFlagSet(sshFlags)
+	cpCmd.Flags().AddFlagSet(sshFlags)
+	c.AddCommand(forwardCmd, sshCmd, socksCmd, cpCmd)
 	return &c
+}
+
+// addFlags defines each flag once: global flags for every command, forward
+// flags for port forwarding, ssh flags for ssh and cp. The plugin passes one
+// flag set for all three.
+func (o *options) addFlags(global, forward, ssh *pflag.FlagSet) {
+	global.StringVar(o.cf.KubeConfig, "kubeconfig", *o.cf.KubeConfig, "Path to the kubeconfig file to use for CLI requests.")
+	global.StringVarP(o.cf.Namespace, "namespace", "n", *o.cf.Namespace, "If present, the namespace scope for this CLI request.")
+	global.StringVar(o.cf.Context, "context", *o.cf.Context, "The name of the kubeconfig context to use.")
+	global.StringVar(o.cf.ClusterName, "cluster", *o.cf.ClusterName, "The name of the kubeconfig cluster to use.")
+	global.BoolVarP(&o.printVersion, "version", "V", false, "Print version info and exit.")
+	global.StringVarP(&o.address, "address", "l", "127.0.0.1", "Address to listen on. Only accepts IP addresses as a value.")
+	forward.StringVarP(&o.targetsFile, "file", "f", "", "Forward to the targets specified in the given file, with one target per line. \"-\" reads from stdin.")
+	global.StringVar(&o.serverImage, "server.image", "ghcr.io/knight42/krelay-server:v2", "The krelay-server image to use.")
+	global.StringVar(&o.serverPullPolicy, "server.pull-policy", "IfNotPresent", "Image pull policy of the krelay-server pod.")
+	global.StringVar(&o.serverNamespace, "server.namespace", "default", "Namespace to create the krelay-server Job in.")
+	ssh.StringVar(&o.derpMapURL, "derp-map-url", tailcat.DefaultDERPMapURL, "URL of the DERP map used to bootstrap the tunnel. Point this at your own DERP deployment to avoid third-party relays. A file:// URL is read locally and its contents are sent to the server pod.")
+	ssh.DurationVar(&o.controlPersist, "control-persist", 10*time.Minute, "In SSH mode, how long the background mux daemon keeps the server pod and tunnel alive after the last session. 0 gives each invocation its own short-lived server instead.")
+	global.IntVarP(&o.verbosity, "v", "v", 3, "Number for the log level verbosity. The bigger the more verbose.")
+	global.StringVar(&o.serverToken, "server-token", "", "Connect to an existing krelay-server using this token instead of creating one.")
+	_ = global.MarkHidden("server-token")
+	global.BoolVar(&o.sshMux, "ssh-mux", false, "Run as the SSH mux daemon (internal).")
+	_ = global.MarkHidden("ssh-mux")
+}
+
+// runE returns a cobra RunE that handles --version, applies the logging
+// flags, and runs mode until SIGINT or SIGTERM.
+func (o *options) runE(mode func(ctx context.Context, cmd *cobra.Command, args []string) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		if o.printVersion {
+			return writeVersion(cmd.OutOrStdout())
+		}
+		o.flags = cmd.Flags()
+		slog.SetLogLoggerLevel(logLevel(o.verbosity))
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return mode(ctx, cmd, args)
+	}
+}
+
+func writeVersion(w io.Writer) error {
+	err := json.MarshalWrite(w, struct {
+		Version   string
+		Commit    string
+		BuildDate string
+	}{version, commit, date})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w)
+	return err
 }
 
 func main() {

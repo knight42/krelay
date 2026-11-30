@@ -28,6 +28,7 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/tailscale/tailcat"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
 
 	"github.com/knight42/krelay/pkg/activity"
 )
@@ -78,26 +79,18 @@ func muxID(parts ...string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// muxDaemonArgs reconstructs the daemon's command line by forwarding every
-// flag accepted by the SSH command that the user explicitly set. Deriving the
-// allowed flags from the command keeps copy-only flags out of daemon startup;
-// newly introduced SSH flags need no manual forwarding. Unset flags need no forwarding
-// because the daemon is the same binary with the same defaults. All current
-// flags are single-valued (Value.String() would collapse a repeatable flag
-// to its last value).
+// muxDaemonArgs builds the daemon's command line from the flags the user set
+// that the daemon's ssh command accepts, which keeps cp's own flags out. Unset
+// flags have the same defaults in the daemon. Value.String() would collapse a
+// repeatable flag, but all flags are single-valued.
 func muxDaemonArgs(nodeName string, flags *pflag.FlagSet, standalone bool) []string {
 	args := []string{"--ssh-mux", "ssh/" + nodeName}
 	allowed := flags
 	if standalone {
 		args = []string{"ssh", nodeName, "--ssh-mux"}
-		root := newCommand("krelay")
-		allowed = root.PersistentFlags()
-		for _, cmd := range root.Commands() {
-			if cmd.Name() == "ssh" {
-				allowed.AddFlagSet(cmd.Flags())
-				break
-			}
-		}
+		allowed = pflag.NewFlagSet("ssh", pflag.ContinueOnError)
+		o := options{cf: genericclioptions.NewConfigFlags(true)}
+		o.addFlags(allowed, pflag.NewFlagSet("forward", pflag.ContinueOnError), allowed)
 	}
 	flags.Visit(func(f *pflag.Flag) {
 		if f.Name == "ssh-mux" || allowed.Lookup(f.Name) == nil {
