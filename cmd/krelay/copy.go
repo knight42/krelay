@@ -268,20 +268,26 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 	if err != nil {
 		return err
 	}
+	replaced := false
+	defer func() {
+		if !replaced {
+			_ = dstFS.remove(tmp)
+		}
+	}()
 	if output != nil {
 		_, copyErr := io.Copy(output, input)
-		err = errors.Join(copyErr, output.Close())
-		if err == nil {
-			err = dstFS.chmod(tmp, info.Mode().Perm())
+		if err := errors.Join(copyErr, output.Close()); err != nil {
+			return err
+		}
+		if err := dstFS.chmod(tmp, info.Mode().Perm()); err != nil {
+			return err
 		}
 	}
-	if err == nil {
-		err = dstFS.rename(tmp, dst)
+	if err := dstFS.rename(tmp, dst); err != nil {
+		return err
 	}
-	if err != nil {
-		_ = dstFS.remove(tmp)
-	}
-	return err
+	replaced = true
+	return nil
 }
 
 // createTemp creates a hidden entry beside dst with create, which must fail if
