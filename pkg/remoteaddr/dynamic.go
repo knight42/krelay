@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 	watchtools "k8s.io/client-go/tools/watch"
 
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 type dynamicAddr struct {
@@ -27,12 +27,12 @@ type dynamicAddr struct {
 
 	mu      sync.RWMutex
 	podName string
-	addr    xnet.Addr
+	addr    protocol.Addr
 }
 
 var _ Getter = (*dynamicAddr)(nil)
 
-func (d *dynamicAddr) Get() (xnet.Addr, error) {
+func (d *dynamicAddr) Get() (protocol.Addr, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.addr, nil
@@ -97,7 +97,7 @@ func (d *dynamicAddr) updatePodIP(ctx context.Context) (rv string, err error) {
 		if pod.Status.Phase == corev1.PodRunning {
 			d.mu.Lock()
 			d.podName = pod.Name
-			d.addr, _ = xnet.AddrFromIP(pod.Status.PodIP)
+			d.addr, _ = protocol.AddrFromIP(pod.Status.PodIP)
 			d.mu.Unlock()
 			return podList.ResourceVersion, nil
 		}

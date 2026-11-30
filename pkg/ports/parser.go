@@ -8,8 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-
-	"github.com/knight42/krelay/pkg/constants"
 )
 
 type Parser struct {
@@ -47,7 +45,7 @@ func (p *Parser) Parse() ([]PortPair, error) {
 			if protoIdx < len(arg)-1 {
 				proto = arg[protoIdx+1:]
 				switch proto {
-				case constants.ProtocolTCP, constants.ProtocolUDP:
+				case ProtocolTCP, ProtocolUDP:
 				default:
 					return nil, fmt.Errorf("unknown protocol: %q", proto)
 				}
@@ -101,7 +99,7 @@ func (p *Parser) Parse() ([]PortPair, error) {
 		}
 		if len(portPair.Protocol) == 0 {
 			// fallback to TCP
-			portPair.Protocol = constants.ProtocolTCP
+			portPair.Protocol = ProtocolTCP
 		}
 
 		// determine the local port

@@ -13,12 +13,12 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/knight42/krelay/pkg/kube"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 // socks5Handshake was excerpted from https://github.com/shadowsocks/go-shadowsocks2/blob/e1fe9ea737409e4d71efaa65e3caefa42a8fc188/socks/socks.go
-func socks5Handshake(clientConn net.Conn) (ap xnet.AddrPort, err error) {
+func socks5Handshake(clientConn net.Conn) (ap protocol.AddrPort, err error) {
 	// maxAddrLen is the maximum size of SOCKS address in bytes.
 	const maxAddrLen = 256
 	br := bytesReader{
@@ -60,28 +60,28 @@ func socks5Handshake(clientConn net.Conn) (ap xnet.AddrPort, err error) {
 	}
 	adrType := data[0]
 
-	var addr xnet.Addr
+	var addr protocol.Addr
 	switch adrType {
 	case 1: // IPv4
 		data, err = br.ReadBytes(net.IPv4len)
 		if err != nil {
 			return
 		}
-		addr = xnet.AddrFromBytes(xnet.AddrTypeIP, copyBuffer(data))
+		addr = protocol.AddrFromBytes(protocol.AddrTypeIP, copyBuffer(data))
 
 	case 4: // IPv6
 		data, err = br.ReadBytes(net.IPv6len)
 		if err != nil {
 			return
 		}
-		addr = xnet.AddrFromBytes(xnet.AddrTypeIP, copyBuffer(data))
+		addr = protocol.AddrFromBytes(protocol.AddrTypeIP, copyBuffer(data))
 
 	case 3: // Domain name
 		data, err = br.ReadString() // read domain name
 		if err != nil {
 			return
 		}
-		addr = xnet.AddrFromBytes(xnet.AddrTypeHost, copyBuffer(data))
+		addr = protocol.AddrFromBytes(protocol.AddrTypeHost, copyBuffer(data))
 
 	default:
 		// X'08' Address type not supported
@@ -107,7 +107,7 @@ func socks5Handshake(clientConn net.Conn) (ap xnet.AddrPort, err error) {
 		return ap, fmt.Errorf("unsupported command: %d", cmd)
 	}
 
-	return xnet.AddrPortFrom(addr, port), nil
+	return protocol.AddrPortFrom(addr, port), nil
 }
 
 func handleSOCKS5Conn(clientConn net.Conn, serverConn httpstream.Connection) {

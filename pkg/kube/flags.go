@@ -16,13 +16,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/streaming/pkg/httpstream"
-
-	"github.com/knight42/krelay/pkg/constants"
 )
 
 const (
-	ttlSecondsAfterFinished int32 = 10
-	jobBackoffLimit         int32 = 0
+	serverName                      = "krelay-server"
+	portForwardProtocolV1Name       = "portforward.k8s.io"
+	ttlSecondsAfterFinished   int32 = 10
+	jobBackoffLimit           int32 = 0
 )
 
 type Flags struct {
@@ -91,8 +91,8 @@ func (f *Flags) ToResourceBuilder() *resource.Builder {
 
 func (f *Flags) buildServerJob() (*batchv1.Job, error) {
 	podLabels := map[string]string{
-		"app.kubernetes.io/name": constants.ServerName,
-		"app":                    constants.ServerName,
+		"app.kubernetes.io/name": serverName,
+		"app":                    serverName,
 	}
 	origPod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -111,7 +111,7 @@ func (f *Flags) buildServerJob() (*batchv1.Job, error) {
 			},
 			Containers: []corev1.Container{
 				{
-					Name:            constants.ServerName,
+					Name:            serverName,
 					Image:           f.serverImage,
 					ImagePullPolicy: corev1.PullAlways,
 					SecurityContext: &corev1.SecurityContext{
@@ -127,7 +127,7 @@ func (f *Flags) buildServerJob() (*batchv1.Job, error) {
 					WhenUnsatisfiable: corev1.ScheduleAnyway,
 					LabelSelector: &metav1.LabelSelector{
 						MatchLabels: map[string]string{
-							"app": constants.ServerName,
+							"app": serverName,
 						},
 					},
 				},
@@ -156,7 +156,7 @@ func (f *Flags) buildServerJob() (*batchv1.Job, error) {
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace:    origPod.Namespace,
-			GenerateName: constants.ServerName + "-",
+			GenerateName: serverName + "-",
 			Labels:       podLabels,
 		},
 		Spec: batchv1.JobSpec{
@@ -224,7 +224,7 @@ func (f *Flags) RunServerJob(ctx context.Context) (*ServerJob, error) {
 	}
 
 	l.Info("Creating port-forward stream to krelay-server pod")
-	streamConn, _, err := dialer.Dial(constants.PortForwardProtocolV1Name)
+	streamConn, _, err := dialer.Dial(portForwardProtocolV1Name)
 	if err != nil {
 		cleanup()
 		return nil, fmt.Errorf("dial: %w", err)

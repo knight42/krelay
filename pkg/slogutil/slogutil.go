@@ -1,7 +1,16 @@
-package slog
+package slogutil
 
 import (
 	"log/slog"
+)
+
+// Keys of attributes that the client and server logs share.
+const (
+	KeyRequestID  = "reqID"
+	KeyDestAddr   = "dstAddr"
+	KeyLocalAddr  = "localAddr"
+	KeyRemotePort = "remotePort"
+	KeyProtocol   = "protocol"
 )
 
 // Error returns an Attr for an error.

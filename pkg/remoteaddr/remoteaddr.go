@@ -5,14 +5,14 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
 )
 
 type Getter interface {
-	Get() (xnet.Addr, error)
+	Get() (protocol.Addr, error)
 }
 
-func NewStaticAddr(addr xnet.Addr) Getter {
+func NewStaticAddr(addr protocol.Addr) Getter {
 	return &staticAddr{addr: addr}
 }
 

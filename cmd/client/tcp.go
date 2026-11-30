@@ -1,27 +1,26 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 
 	"k8s.io/streaming/pkg/httpstream"
 
-	"github.com/knight42/krelay/pkg/constants"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xio"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
-func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAddrPort xnet.AddrPort) {
+func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAddrPort protocol.AddrPort) {
 	defer clientConn.Close()
 
-	requestID := xnet.NewRequestID()
-	l := slog.With(slog.String(constants.LogFieldRequestID, requestID))
+	requestID := protocol.NewRequestID()
+	l := slog.With(slog.String(slogutil.KeyRequestID, requestID))
 	defer l.Debug("handleTCPConn exit")
 	l.Info("Handling tcp connection",
-		slog.String(constants.LogFieldDestAddr, dstAddrPort.String()),
-		slog.String(constants.LogFieldLocalAddr, clientConn.LocalAddr().String()),
+		slog.String(slogutil.KeyDestAddr, dstAddrPort.String()),
+		slog.String(slogutil.KeyLocalAddr, clientConn.LocalAddr().String()),
 		slog.String("clientAddr", clientConn.RemoteAddr().String()),
 	)
 
@@ -31,25 +30,25 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 		return
 	}
 
-	hdr := xnet.Header{
+	hdr := protocol.Header{
 		RequestID: requestID,
-		Protocol:  xnet.ProtocolTCP,
+		Protocol:  protocol.TCP,
 		Port:      dstAddrPort.Port(),
 		Addr:      dstAddrPort.Addr(),
 	}
-	_, err = xio.WriteFull(dataStream, hdr.Marshal())
+	_, err = dataStream.Write(hdr.Marshal())
 	if err != nil {
 		l.Error("Fail to write header", slogutil.Error(err))
 		return
 	}
 
-	var ack xnet.Acknowledgement
+	var ack protocol.Acknowledgement
 	err = ack.FromReader(dataStream)
 	if err != nil {
 		l.Error("Fail to receive ack", slogutil.Error(err))
 		return
 	}
-	if ack.Code != xnet.AckCodeOK {
+	if ack.Code != protocol.AckCodeOK {
 		l.Error("Fail to connect", slogutil.Error(ack.Code))
 		return
 	}
@@ -59,7 +58,7 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 
 	go func() {
 		// Copy from the remote side to the local port.
-		if _, err := io.Copy(clientConn, dataStream); err != nil && !xnet.IsClosedConnectionError(err) {
+		if _, err := io.Copy(clientConn, dataStream); err != nil && !errors.Is(err, net.ErrClosed) {
 			l.Error("Fail to copy from remote stream to local connection", slogutil.Error(err))
 		}
 
@@ -72,7 +71,7 @@ func handleTCPConn(clientConn net.Conn, serverConn httpstream.Connection, dstAdd
 		defer dataStream.Close()
 
 		// Copy from the local port to the remote side.
-		if _, err := io.Copy(dataStream, clientConn); err != nil && !xnet.IsClosedConnectionError(err) {
+		if _, err := io.Copy(dataStream, clientConn); err != nil && !errors.Is(err, net.ErrClosed) {
 			l.Error("Fail to copy from local connection to remote stream", slogutil.Error(err))
 			// break out of the select below without waiting for the other copy to finish
 			close(localError)

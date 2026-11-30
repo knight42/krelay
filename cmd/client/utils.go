@@ -23,11 +23,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/streaming/pkg/httpstream"
 
-	"github.com/knight42/krelay/pkg/constants"
+	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xio"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 func sendHeartbeats(c httpstream.Connection, interval time.Duration) {
@@ -38,7 +36,7 @@ func sendHeartbeats(c httpstream.Connection, interval time.Duration) {
 		case <-c.CloseChan():
 			return
 		case <-tick.C:
-			reqID := xnet.NewRequestID()
+			reqID := protocol.NewRequestID()
 			stream, errCh, err := createStream(c, reqID)
 			if err != nil {
 				slog.Error("Fail to create heartbeat stream", slogutil.Error(err))
@@ -49,11 +47,11 @@ func sendHeartbeats(c httpstream.Connection, interval time.Duration) {
 					slog.Warn("Heartbeat stream error", slogutil.Error(err))
 				}
 			}()
-			hdr := xnet.Header{
+			hdr := protocol.Header{
 				RequestID: reqID,
-				Protocol:  xnet.ProtocolKeepalive,
+				Protocol:  protocol.Keepalive,
 			}
-			if _, err := xio.WriteFull(stream, hdr.Marshal()); err != nil {
+			if _, err := stream.Write(hdr.Marshal()); err != nil {
 				slog.Error("Fail to send heartbeat", slogutil.Error(err))
 				_ = stream.Close()
 				return
@@ -72,7 +70,7 @@ func copyBuffer(b []byte) []byte {
 func addrGetterForObject(obj runtime.Object, cs kubernetes.Interface, ns string) (remoteaddr.Getter, error) {
 	switch actual := obj.(type) {
 	case *corev1.Pod:
-		addr, err := xnet.AddrFromIP(actual.Status.PodIP)
+		addr, err := protocol.AddrFromIP(actual.Status.PodIP)
 		if err != nil {
 			return nil, err
 		}
@@ -80,11 +78,11 @@ func addrGetterForObject(obj runtime.Object, cs kubernetes.Interface, ns string)
 
 	case *corev1.Service:
 		if actual.Spec.Type == corev1.ServiceTypeExternalName {
-			addr := xnet.AddrFromHost(actual.Spec.ExternalName)
+			addr := protocol.AddrFromHost(actual.Spec.ExternalName)
 			return remoteaddr.NewStaticAddr(addr), nil
 		}
 		if actual.Spec.ClusterIP != corev1.ClusterIPNone {
-			addr, err := xnet.AddrFromIP(actual.Spec.ClusterIP)
+			addr, err := protocol.AddrFromIP(actual.Spec.ClusterIP)
 			if err != nil {
 				return nil, err
 			}
@@ -134,7 +132,7 @@ func createStream(c httpstream.Connection, reqID string) (dataStream httpstream.
 	// create error stream
 	headers := http.Header{}
 	headers.Set(corev1.StreamType, corev1.StreamTypeError)
-	headers.Set(corev1.PortHeader, strconv.Itoa(constants.ServerPort))
+	headers.Set(corev1.PortHeader, strconv.Itoa(protocol.ServerPort))
 	headers.Set(corev1.PortForwardRequestIDHeader, reqID)
 	errStream, err := c.CreateStream(headers)
 	if err != nil {

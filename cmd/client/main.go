@@ -20,9 +20,9 @@ import (
 
 	"github.com/knight42/krelay/pkg/kube"
 	"github.com/knight42/krelay/pkg/ports"
+	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 type Options struct {
@@ -93,14 +93,14 @@ func (o *Options) Run(ctx context.Context, args []string) error {
 		resParts := strings.Split(targetSpec.resource, "/")
 		switch resParts[0] {
 		case "ip":
-			remoteAddr, err := xnet.AddrFromIP(resParts[1])
+			remoteAddr, err := protocol.AddrFromIP(resParts[1])
 			if err != nil {
 				return err
 			}
 			addrGetter = remoteaddr.NewStaticAddr(remoteAddr)
 
 		case "host":
-			addrGetter = remoteaddr.NewStaticAddr(xnet.AddrFromHost(resParts[1]))
+			addrGetter = remoteaddr.NewStaticAddr(protocol.AddrFromHost(resParts[1]))
 
 		default:
 			obj, err := o.kf.ToResourceBuilder().

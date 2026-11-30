@@ -25,7 +25,7 @@ import (
 	"k8s.io/client-go/transport/spdy"
 	"k8s.io/streaming/pkg/httpstream"
 
-	slogutil "github.com/knight42/krelay/pkg/slog"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
 func patchPod(patchBytes []byte, origPod corev1.Pod) (*corev1.Pod, error) {

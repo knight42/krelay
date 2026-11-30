@@ -6,20 +6,18 @@ import (
 
 	"k8s.io/streaming/pkg/httpstream"
 
-	"github.com/knight42/krelay/pkg/constants"
-	slogutil "github.com/knight42/krelay/pkg/slog"
-	"github.com/knight42/krelay/pkg/xio"
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
+	"github.com/knight42/krelay/pkg/slogutil"
 )
 
-func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, untrack func(), serverConn httpstream.Connection, dstAddrPort xnet.AddrPort) {
-	requestID := xnet.NewRequestID()
-	l := slog.With(slog.String(constants.LogFieldRequestID, requestID))
+func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []byte, untrack func(), serverConn httpstream.Connection, dstAddrPort protocol.AddrPort) {
+	requestID := protocol.NewRequestID()
+	l := slog.With(slog.String(slogutil.KeyRequestID, requestID))
 	defer l.Debug("handleUDPConn exit")
 	defer untrack()
 	l.Info("Handling udp connection",
-		slog.String(constants.LogFieldDestAddr, dstAddrPort.String()),
-		slog.String(constants.LogFieldLocalAddr, clientConn.LocalAddr().String()),
+		slog.String(slogutil.KeyDestAddr, dstAddrPort.String()),
+		slog.String(slogutil.KeyLocalAddr, clientConn.LocalAddr().String()),
 		slog.String("clientAddr", cliAddr.String()),
 	)
 
@@ -29,25 +27,25 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 		return
 	}
 
-	hdr := xnet.Header{
+	hdr := protocol.Header{
 		RequestID: requestID,
-		Protocol:  xnet.ProtocolUDP,
+		Protocol:  protocol.UDP,
 		Port:      dstAddrPort.Port(),
 		Addr:      dstAddrPort.Addr(),
 	}
-	_, err = xio.WriteFull(dataStream, hdr.Marshal())
+	_, err = dataStream.Write(hdr.Marshal())
 	if err != nil {
 		l.Error("Fail to write header", slogutil.Error(err))
 		return
 	}
 
-	var ack xnet.Acknowledgement
+	var ack protocol.Acknowledgement
 	err = ack.FromReader(dataStream)
 	if err != nil {
 		l.Error("Fail to receive ack", slogutil.Error(err))
 		return
 	}
-	if ack.Code != xnet.AckCodeOK {
+	if ack.Code != protocol.AckCodeOK {
 		l.Error("Fail to connect", slogutil.Error(ack.Code))
 		return
 	}
@@ -67,7 +65,7 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 			case <-upClosed:
 				return
 			}
-			if _, err := xio.WriteFull(dataStream, data); err != nil {
+			if _, err := dataStream.Write(data); err != nil {
 				return
 			}
 		}
@@ -77,9 +75,9 @@ func handleUDPConn(clientConn net.PacketConn, cliAddr net.Addr, dataCh chan []by
 		defer l.Debug("Server close connection")
 		defer close(upClosed)
 
-		buf := make([]byte, constants.UDPBufferSize)
+		buf := make([]byte, protocol.MaxUDPFrameLen)
 		for {
-			n, err := xnet.ReadUDPFromStream(dataStream, buf, 0)
+			n, err := protocol.ReadUDPFrame(dataStream, buf)
 			if err != nil {
 				return
 			}

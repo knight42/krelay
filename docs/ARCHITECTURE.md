@@ -12,13 +12,13 @@ Subcommand `kubectl relay proxy` (`cmd/client/command_proxy.go`) runs a local SO
 
 ## Server (`cmd/server`)
 
-Image: `ghcr.io/knight42/krelay-server` (distroless, nonroot), pushed by each release under the release tag, which the client uses by default. Listens on `constants.ServerPort` (9527), reads an `xnet.Header`, dials the real destination (TCP or UDP), writes an `xnet.Acknowledgement`, then shovels bytes via `xnet.ProxyTCP` / `xnet.ProxyUDP`.
+Image: `ghcr.io/knight42/krelay-server` (distroless, nonroot), pushed by each release under the release tag, which the client uses by default. Listens on `protocol.ServerPort` (9527), reads a `protocol.Header`, dials the real destination (TCP or UDP), writes a `protocol.Acknowledgement`, then shovels bytes via `proxyTCP` / `proxyUDP` (`cmd/server/proxy.go`).
 
 ### Idle timeout
 
-The client sends a `ProtocolKeepalive` heartbeat every 5 seconds over the port-forward stream. Each heartbeat refreshes the server's `lastActivity` timestamp. When the port-forward drops (client exit or crash), heartbeats stop. If no connections (including heartbeats) arrive within `--idle-timeout` (default 5m), the server closes the listener, `run()` returns nil, and the process exits 0 — the Job transitions to `Complete` and is garbage-collected by `ttlSecondsAfterFinished`.
+The client sends a `protocol.Keepalive` heartbeat every 5 seconds over the port-forward stream. Each heartbeat refreshes the server's `lastActivity` timestamp. When the port-forward drops (client exit or crash), heartbeats stop. If no connections (including heartbeats) arrive within `--idle-timeout` (default 5m), the server closes the listener, `run()` returns nil, and the process exits 0 — the Job transitions to `Complete` and is garbage-collected by `ttlSecondsAfterFinished`.
 
-## Wire protocol (`pkg/xnet/header.go`)
+## Wire protocol (`pkg/protocol`)
 
 ```
 version(1) | total length(2) | request id(5) | protocol(1) | port(2) | addr type(1) | addr(variable)
@@ -27,6 +27,7 @@ version(1) | total length(2) | request id(5) | protocol(1) | port(2) | addr type
 - protocol: `0`=TCP, `1`=UDP, `2`=Keepalive (client heartbeat; server returns immediately)
 - addr type: `0`=IP (4 bytes IPv4, 16 bytes IPv6), `1`=hostname (raw bytes; length is implied by total length − 12)
 - ack codes: `AckCodeOK`, `AckCodeNoSuchHost`, `AckCodeResolveTimeout`, `AckCodeConnectTimeout`, `AckCodeUnknownProtocol`, `AckCodeUnknownError` — mapped from server-side `net.DNSError` / `net.OpError` in `cmd/server/main.go:ackCodeFromErr`.
+- UDP: after the ack, each datagram travels in either direction as a 2-byte big-endian length followed by the datagram.
 
 ## Service targeting
 
@@ -47,5 +48,5 @@ For workloads (Deployment / StatefulSet / ReplicaSet / DaemonSet), the dynamic w
 - `pkg/kube` — Job lifecycle, REST config, SPDY-over-websocket dialer with SPDY fallback.
 - `pkg/remoteaddr` — `Getter` interface; `static.go` for fixed IP/host, `dynamic.go` for pod-selector watches.
 - `pkg/ports` — parses `8080:http`, `:53@udp`, etc. Uses the target object to resolve named ports and infer protocol.
-- `pkg/xnet` — wire protocol, ack, `AddrPort`, `ProxyTCP`/`ProxyUDP`.
-- `pkg/xio`, `pkg/alarm`, `pkg/slog`, `pkg/constants` — small helpers.
+- `pkg/protocol` — the wire protocol, the only package both binaries import: header, ack, `Addr`/`AddrPort`, UDP framing, `ServerPort`. Changing it can break clients and servers from other releases.
+- `pkg/slogutil` — log attribute helpers and keys.

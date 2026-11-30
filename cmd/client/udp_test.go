@@ -13,10 +13,9 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/streaming/pkg/httpstream/spdy"
 
-	"github.com/knight42/krelay/pkg/constants"
 	"github.com/knight42/krelay/pkg/ports"
+	"github.com/knight42/krelay/pkg/protocol"
 	"github.com/knight42/krelay/pkg/remoteaddr"
-	"github.com/knight42/krelay/pkg/xnet"
 )
 
 // fakeUDPPeer plays the far end of the port-forward connection. It rejects the
@@ -43,23 +42,23 @@ func (p *fakeUDPPeer) newStream(stream httpstream.Stream, replySent <-chan struc
 func (p *fakeUDPPeer) serveData(stream httpstream.Stream) {
 	defer stream.Close()
 
-	var hdr xnet.Header
+	var hdr protocol.Header
 	if err := hdr.FromReader(stream); err != nil {
 		return
 	}
 	if p.dataStreams.Add(1) == 1 {
-		ack := xnet.Acknowledgement{Code: xnet.AckCodeNoSuchHost}
+		ack := protocol.Acknowledgement{Code: protocol.AckCodeNoSuchHost}
 		_, _ = stream.Write(ack.Marshal())
 		close(p.rejected)
 		return
 	}
-	ack := xnet.Acknowledgement{Code: xnet.AckCodeOK}
+	ack := protocol.Acknowledgement{Code: protocol.AckCodeOK}
 	if _, err := stream.Write(ack.Marshal()); err != nil {
 		return
 	}
-	buf := make([]byte, constants.UDPBufferSize)
+	buf := make([]byte, protocol.MaxUDPFrameLen)
 	for {
-		n, err := xnet.ReadUDPFromStream(stream, buf, 0)
+		n, err := protocol.ReadUDPFrame(stream, buf)
 		if err != nil {
 			return
 		}
@@ -82,8 +81,8 @@ func TestPortForwarderUDP_FailedSessionDoesNotStallOtherClients(t *testing.T) {
 		defer serverConn.Close()
 
 		fwd := &portForwarder{
-			addrGetter: remoteaddr.NewStaticAddr(xnet.AddrFromHost("dns")),
-			ports:      ports.PortPair{RemotePort: 53, Protocol: constants.ProtocolUDP},
+			addrGetter: remoteaddr.NewStaticAddr(protocol.AddrFromHost("dns")),
+			ports:      ports.PortPair{RemotePort: 53, Protocol: ports.ProtocolUDP},
 			listenAddr: "127.0.0.1",
 		}
 		require.NoError(t, fwd.listen())
@@ -91,7 +90,7 @@ func TestPortForwarderUDP_FailedSessionDoesNotStallOtherClients(t *testing.T) {
 		go fwd.run(serverConn)
 
 		send := func(payload string) {
-			c, err := net.Dial(constants.ProtocolUDP, fwd.udpListener.LocalAddr().String())
+			c, err := net.Dial(ports.ProtocolUDP, fwd.udpListener.LocalAddr().String())
 			require.NoError(t, err)
 			defer c.Close()
 			_, err = c.Write([]byte(payload))

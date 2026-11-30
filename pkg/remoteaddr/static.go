@@ -1,15 +1,15 @@
 package remoteaddr
 
 import (
-	"github.com/knight42/krelay/pkg/xnet"
+	"github.com/knight42/krelay/pkg/protocol"
 )
 
 type staticAddr struct {
-	addr xnet.Addr
+	addr protocol.Addr
 }
 
 var _ Getter = (*staticAddr)(nil)
 
-func (s *staticAddr) Get() (xnet.Addr, error) {
+func (s *staticAddr) Get() (protocol.Addr, error) {
 	return s.addr, nil
 }
