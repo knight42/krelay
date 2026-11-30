@@ -134,7 +134,7 @@ func remoteCopyFS(client *sftp.Client) copyFS {
 			return client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 		},
 		mkdir: client.Mkdir, chmod: client.Chmod, readlink: client.ReadLink, symlink: client.Symlink, remove: client.Remove,
-		// Per the SFTP spec, rename fails if the target exists; posix-rename replaces it.
+		// Plain SFTP rename may refuse an existing target; posix-rename replaces it.
 		rename: client.PosixRename,
 	}
 }
@@ -245,10 +245,8 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 	if input != nil {
 		defer input.Close()
 	}
-	// Build the entry under a hidden name, then rename it over the destination: a
-	// failed copy keeps the existing file, and rename replaces destination links
-	// instead of following symlinks or truncating hardlinks. Exclusive creation
-	// also prevents a concurrent symlink replacement.
+	// The copy goes to a hidden temporary entry renamed over dst: a failed copy
+	// keeps the existing file, and destination links are replaced, not followed.
 	if existing, err := dstFS.lstat(dst); err == nil {
 		if existing.IsDir() {
 			return fmt.Errorf("cannot replace directory: %s", dst)
@@ -291,8 +289,7 @@ func copyEntry(ctx context.Context, srcFS, dstFS copyFS, src, dst string) error 
 }
 
 // createTemp creates a hidden entry beside dst with create, which must fail if
-// the name exists, and returns its name. Like os.CreateTemp, it retries with a
-// new random name when one is taken.
+// the name exists, retrying with a new random name like os.CreateTemp.
 func (fsys copyFS) createTemp(dst string, create func(name string) error) (string, error) {
 	prefix := path.Join(path.Dir(dst), "."+path.Base(dst)+".krelay-")
 	for range 10000 {
@@ -301,7 +298,7 @@ func (fsys copyFS) createTemp(dst string, create func(name string) error) (strin
 		if err == nil {
 			return name, nil
 		}
-		// SFTP reports EEXIST as a generic failure, so look for the name itself.
+		// SFTP reports EEXIST as a generic failure, so check for the name.
 		if _, statErr := fsys.lstat(name); statErr != nil {
 			return "", err
 		}
