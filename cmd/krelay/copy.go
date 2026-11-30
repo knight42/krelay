@@ -75,7 +75,8 @@ func withSFTP(ctx context.Context, conn net.Conn, run func(*sftp.Client) error) 
 	}
 	sshClient := gossh.NewClient(cc, channels, requests)
 	defer sshClient.Close()
-	client, err := sftp.NewClient(sshClient)
+	// Without concurrent writes, uploads wait one round trip per 32 KiB.
+	client, err := sftp.NewClient(sshClient, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		return fmt.Errorf("open SFTP subsystem (requires an SFTP-capable krelay-server image; restart an existing SSH mux to use it): %w", err)
 	}
