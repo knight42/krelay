@@ -104,7 +104,7 @@ func main() {
 		Key:            priv,
 		PresharedKey:   psk,
 		Region:         region,
-		AllowedClients: []key.NodePublic{clientKey},
+		AllowClient:    func(k key.NodePublic) bool { return k == clientKey },
 		ServedTCPPorts: tcpPorts,
 		ServedUDPPorts: []filter.PortRange{{First: constants.TunnelPort, Last: constants.TunnelPort}},
 		OnTCP: func(port uint16) func(net.Conn) {
