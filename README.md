@@ -16,8 +16,9 @@ instead of being funneled through the Kubernetes apiserver.
   reuse the pod and tunnel and run in milliseconds.
 * Data plane bypasses the apiserver — no more SPDY/websocket streams through
   the control plane; large transfers don't load the apiserver.
-* End-to-end encrypted (WireGuard). The DERP relay only sees ciphertext and is
-  used only until a direct path is established.
+* End-to-end encrypted (WireGuard with a hybrid post-quantum ML-KEM-768
+  handshake). The DERP relay only sees ciphertext and is used only until a
+  direct path is established.
 * Forwarding to a workload survives rolling updates: each new connection
   re-resolves a ready pod.
 * Simultaneous forwarding to multiple targets (`-f targets.txt`).

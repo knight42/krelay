@@ -56,8 +56,6 @@ func main() {
 		log.Fatalf("invalid --allowed-client %q: %v", allowedClient, err)
 	}
 
-	priv := key.NewNode()
-
 	// Pick the nearest DERP region and embed its full details in the token,
 	// so the client never needs to fetch the DERP map. This keeps self-hosted
 	// DERP setups to a single --derp-map-url flag on the client.
@@ -80,17 +78,6 @@ func main() {
 	region := pick.Region[0]
 	log.Printf("selected DERP region %s(%d) %s", region.RegionCode, region.RegionID, region.RegionName)
 
-	// The pre-shared key is mixed into every WireGuard handshake; the server
-	// and the address handed to the client must carry the same one.
-	psk := tailcat.NewPresharedKey()
-	ci := &tailcat.ConnInfo{
-		ServerPublic:      tailcat.NodePublic{NodePublic: priv.Public()},
-		ServerDiscoPublic: tailcat.DiscoPublicForNode(priv),
-		PresharedKey:      psk,
-		Region:            []*tailcfg.DERPRegion{region},
-	}
-	token := ci.Addr()
-
 	tracker := activity.NewTracker()
 
 	tcpPorts := []filter.PortRange{{First: constants.TunnelPort, Last: constants.TunnelPort}}
@@ -101,9 +88,11 @@ func main() {
 	}
 
 	srv := &tailcat.Server{
-		Key:            priv,
-		PresharedKey:   psk,
-		Region:         region,
+		Region: region,
+		// The hybrid handshake mixes ML-KEM-768 into WireGuard's key exchange,
+		// keeping the tunnel post-quantum even to readers of the pod log, which
+		// carries the token and its pre-shared key.
+		Hybrid:         true,
 		AllowClient:    func(k key.NodePublic) bool { return k == clientKey },
 		ServedTCPPorts: tcpPorts,
 		ServedUDPPorts: []filter.PortRange{{First: constants.TunnelPort, Last: constants.TunnelPort}},
@@ -128,7 +117,7 @@ func main() {
 	}
 
 	// The client watches pod logs for this line.
-	fmt.Printf("%s%s\n", constants.TokenPrefix, token)
+	fmt.Printf("%s%s\n", constants.TokenPrefix, srv.TailcatAddr())
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
